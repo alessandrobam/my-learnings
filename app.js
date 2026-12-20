@@ -24,9 +24,10 @@ const AUDIO_CACHE = "learnings-audio-v1";
 const PROGRESS_KEY = "learnings.progress.v1";
 const SPEED_KEY = "learnings.speed.v1";
 const LAST_PLAYED_KEY = "learnings.lastPlayed.v1";
+const SERIES_STATS_KEY = "learnings.seriesStats.v1";
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
-const PLAY_PATH = "M8 5v14l11-7z";
-const PAUSE_PATH = "M6 5h4v14H6zM14 5h4v14h-4z";
+const PLAY_PATH = "M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z";
+const PAUSE_PATH = "M7 5h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm7 0h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z";
 const HEADPHONES_PATH =
   "M12 1c-4.97 0-9 4.03-9 9v7c0 1.66 1.34 3 3 3h3v-8H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-4v8h3c1.66 0 3-1.34 3-3v-7c0-4.97-4.03-9-9-9z";
 
@@ -80,26 +81,115 @@ function formatBytes(bytes) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-// Stable per-series artwork color derived from the series name.
-function hueFromName(name) {
+// ── Series artwork (generative, CSS-drawn) ───────────────────────────────────
+// Each series gets a stable duotone palette, a pattern and a serif monogram,
+// all derived from a hash of its name. Purely visual: styles.css draws it.
+
+function hashName(name) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) {
     hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   }
-  return 250 + (hash % 110); // violet → magenta → rose range
+  return hash;
 }
 
-function artworkStyle(name) {
-  const hue = hueFromName(name);
-  return `background: linear-gradient(150deg, hsl(${hue} 72% 54%), hsl(${(hue + 45) % 360} 78% 32%))`;
+// [light, mid, deep] — curated night-study palettes
+const ART_PALETTES = [
+  ["#f2b766", "#8a3f1c", "#1d1210"], // ember
+  ["#e8d5b0", "#2f5d55", "#0e1716"], // sea-glass
+  ["#f09a8a", "#6b2a4a", "#180d14"], // plum & coral
+  ["#c9d89a", "#3b4a22", "#11140c"], // moss
+  ["#9fc6e8", "#24406b", "#0c111b"], // midnight blue
+  ["#d7b6f2", "#4b2d78", "#120d1c"], // lilac
+  ["#f2c5a0", "#7a2f2a", "#1a0f0e"], // oxblood
+  ["#8fe0d0", "#1f5160", "#0b1418"], // tide
+];
+
+function seriesPalette(name) {
+  const [a, b, c] = ART_PALETTES[hashName(name) % ART_PALETTES.length];
+  return { a, b, c };
+}
+
+function seriesVars(name) {
+  const { a, b, c } = seriesPalette(name);
+  return `--art-a:${a};--art-b:${b};--art-c:${c};--series-a:${a};--series-b:${b};--series-c:${c}`;
+}
+
+function applySeriesVars(element, name) {
+  const { a, b, c } = seriesPalette(name);
+  element.style.setProperty("--series-a", a);
+  element.style.setProperty("--series-b", b);
+  element.style.setProperty("--series-c", c);
+}
+
+// "2026m10 - Capital Leader RFP" → { title: "Capital Leader RFP", kicker: "Oct 2026" }
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function seriesDisplay(name) {
+  const match = String(name).match(/^(\d{4})\s*m(\d{1,2})\s*[-–—:]\s*(.+)$/i);
+  if (match && Number(match[2]) >= 1 && Number(match[2]) <= 12) {
+    return { title: match[3].trim(), kicker: `${MONTHS[Number(match[2]) - 1]} ${match[1]}` };
+  }
+  return { title: String(name), kicker: "" };
+}
+
+const MINOR_WORDS = new Set(["a", "an", "and", "the", "of", "in", "on", "for", "to", "with", "-", "&"]);
+function monogram(name) {
+  const words = seriesDisplay(name).title.split(/\s+/).filter(Boolean);
+  const major = words.filter((w) => !MINOR_WORDS.has(w.toLowerCase()));
+  const picked = (major.length ? major : words).slice(0, 2);
+  return picked.map((w) => w.replace(/[^\p{L}\p{N}]/gu, "").charAt(0)).join("").toUpperCase() || "♪";
 }
 
 function artworkHtml(seriesName, { title = true } = {}) {
+  const { title: cleanTitle, kicker } = seriesDisplay(seriesName);
+  const pattern = (hashName(seriesName) >>> 3) % 4;
   return `
-    <div class="artwork" style="${artworkStyle(seriesName)}">
-      <svg class="artwork-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>
-      ${title ? `<div class="artwork-title">${escapeHtml(seriesName)}</div>` : ""}
+    <div class="artwork art-p${pattern}" style="${seriesVars(seriesName)}">
+      <span class="art-pattern" aria-hidden="true"></span>
+      <span class="art-top">
+        <svg class="artwork-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>
+        <span class="art-kicker">${escapeHtml(kicker || "My Learnings")}</span>
+      </span>
+      <span>
+        <span class="art-mono" aria-hidden="true">${escapeHtml(monogram(seriesName))}</span>
+        ${title ? `<span class="artwork-title">${escapeHtml(cleanTitle)}</span>` : ""}
+      </span>
     </div>`;
+}
+
+function miniArtworkHtml(seriesName) {
+  return `<span class="mini-mono" aria-hidden="true">${escapeHtml(monogram(seriesName))}</span>`;
+}
+
+// Per-series listening stats, cached when a series' episodes are loaded so
+// library cards can show progress without fetching every folder.
+function loadSeriesStats() {
+  try {
+    return JSON.parse(localStorage.getItem(SERIES_STATS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSeriesStats(series, episodes) {
+  const played = episodes.filter((ep) => getProgress(ep.id)?.played).length;
+  const started = episodes.filter((ep) => {
+    const p = getProgress(ep.id);
+    return p && !p.played && p.position > 5;
+  }).length;
+  const all = loadSeriesStats();
+  all[series.id] = { total: episodes.length, played, started };
+  try {
+    localStorage.setItem(SERIES_STATS_KEY, JSON.stringify(all));
+  } catch { /* storage full: progress rail is optional */ }
+}
+
+function lastPlayedSeriesId() {
+  try {
+    return JSON.parse(localStorage.getItem(LAST_PLAYED_KEY))?.seriesId || null;
+  } catch {
+    return null;
+  }
 }
 
 let toastTimer = null;
@@ -280,19 +370,40 @@ async function loadLibrary({ quiet = false } = {}) {
   }
 }
 
+function seriesCardHtml(series) {
+  const { title, kicker } = seriesDisplay(series.name);
+  const stats = loadSeriesStats()[series.id];
+  const count = stats?.total ?? series.childCount;
+  const nowPlaying = lastPlayedSeriesId() === series.id;
+  let meta = count != null ? `${count} episode${count === 1 ? "" : "s"}` : "Series";
+  let ratio = 0;
+  if (stats?.total) {
+    ratio = stats.played / stats.total;
+    if (stats.played === stats.total) {
+      meta = `<span class="done">Completed</span> · ${stats.total} episodes`;
+    } else if (stats.played || stats.started) {
+      meta = `${stats.played} of ${stats.total} played`;
+      ratio = Math.max(ratio, 0.03);
+    }
+  }
+  return `
+      <button class="series-card" type="button" data-series-id="${escapeHtml(series.id)}">
+        <div class="series-art">
+          ${artworkHtml(series.name, { title: false })}
+          ${nowPlaying ? '<span class="now-badge"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</span>' : ""}
+        </div>
+        ${kicker ? `<div class="series-kicker">${escapeHtml(kicker)}</div>` : ""}
+        <div class="series-name">${escapeHtml(title)}</div>
+        <div class="series-meta">${meta}</div>
+        ${ratio > 0 ? `<div class="series-progress"><span style="width:${(ratio * 100).toFixed(1)}%"></span></div>` : ""}
+      </button>`;
+}
+
 function renderSeries() {
   $("series-list").innerHTML = state.series
     .map(
       (series) => `
-      <button class="series-card" type="button" data-series-id="${escapeHtml(series.id)}">
-        ${artworkHtml(series.name)}
-        <div class="series-name">${escapeHtml(series.name)}</div>
-        <div class="series-meta">${
-          series.childCount != null
-            ? `${series.childCount} episode${series.childCount === 1 ? "" : "s"}`
-            : "Series"
-        }</div>
-      </button>`
+      ${seriesCardHtml(series)}`
     )
     .join("");
   document.querySelectorAll("[data-series-id]").forEach((card) => {
@@ -378,18 +489,30 @@ function renderSeriesHero() {
     ? `${state.episodes.length} episode${state.episodes.length === 1 ? "" : "s"}` +
       (totalMs ? ` · ${formatTime(totalMs / 1000)} total` : "")
     : "Loading…";
+  const { title, kicker } = seriesDisplay(series.name);
+  const resumeIndex = state.episodes.findIndex((ep) => !getProgress(ep.id)?.played);
+  const anyProgress = state.episodes.some((ep) => getProgress(ep.id));
+  const playLabel =
+    resumeIndex > 0 || (resumeIndex === 0 && getProgress(state.episodes[0].id)?.position > 5)
+      ? `Resume Episode ${resumeIndex + 1}`
+      : anyProgress && resumeIndex === -1
+        ? "Play Again"
+        : "Play";
+  applySeriesVars($("series-view"), series.name);
+  $("series-header-title").textContent = title;
   $("series-hero").innerHTML = `
     <div class="hero-row">
-      <div class="hero-artwork">${artworkHtml(series.name)}</div>
+      <div class="hero-artwork">${artworkHtml(series.name, { title: false })}</div>
       <div class="hero-text">
-        <h2>${escapeHtml(series.name)}</h2>
+        ${kicker ? `<p class="hero-kicker">${escapeHtml(kicker)}</p>` : ""}
+        <h2>${escapeHtml(title)}</h2>
         <p>${escapeHtml(meta)}</p>
       </div>
     </div>
     <div class="hero-actions">
       <button class="hero-play" id="hero-play" type="button" ${state.episodes.length ? "" : "disabled"}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLAY_PATH}"/></svg>
-        Play
+        ${escapeHtml(playLabel)}
       </button>
     </div>`;
   $("hero-play")?.addEventListener("click", () => {
@@ -461,6 +584,7 @@ function downloadButtonHtml(episode) {
 
 function renderEpisodes() {
   const playingId = currentEpisode()?.id;
+  if (state.currentSeries && state.episodes.length) saveSeriesStats(state.currentSeries, state.episodes);
   $("episode-list").innerHTML = state.episodes
     .map((episode, index) => {
       const progress = getProgress(episode.id);
@@ -473,7 +597,11 @@ function renderEpisodes() {
       <li>
         <div class="${classes}" data-episode-index="${index}" role="button" tabindex="0"
              aria-label="Play ${escapeHtml(episode.title)}">
-          <span class="episode-number">${index + 1}</span>
+          <span class="episode-number">
+            <span class="ep-num">${index + 1}</span>
+            <svg class="ep-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>
+            <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+          </span>
           <span class="episode-main">
             <span class="episode-title">${escapeHtml(episode.title)}</span>
             ${episodeMetaHtml(episode)}
@@ -663,15 +791,16 @@ function syncPlayerUi() {
 
   $("mini-player").hidden = false;
   $("mini-title").textContent = episode.title;
-  $("mini-series").textContent = series.name;
+  $("mini-series").textContent = seriesDisplay(series.name).title;
   const miniArt = $("mini-artwork");
-  miniArt.setAttribute("style", artworkStyle(series.name));
-  miniArt.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>`;
+  miniArt.innerHTML = artworkHtml(series.name, { title: false }) + miniArtworkHtml(series.name);
+  applySeriesVars($("mini-player"), series.name);
+  applySeriesVars($("player-view"), series.name);
 
   $("player-series-label").textContent = series.name;
-  $("player-artwork").innerHTML = artworkHtml(series.name);
+  $("player-artwork").innerHTML = artworkHtml(series.name, { title: false });
   $("player-title").textContent = episode.title;
-  $("player-subtitle").textContent = series.name;
+  $("player-subtitle").textContent = seriesDisplay(series.name).title;
 
   $("btn-prev").disabled = state.queue.index === 0;
   $("btn-next").disabled =
@@ -688,6 +817,7 @@ function updatePlayButtons() {
   const path = audio.paused ? PLAY_PATH : PAUSE_PATH;
   $("play-path").setAttribute("d", path);
   $("mini-play-path").setAttribute("d", path);
+  document.body.classList.toggle("is-playing", !audio.paused);
 }
 
 function updateSeekUi() {
@@ -735,11 +865,28 @@ function updatePlayerDownloadButton() {
   }
 }
 
+let playerCloseTimer = null;
 function openPlayer() {
-  if (currentEpisode()) $("player-view").hidden = false;
+  if (!currentEpisode()) return;
+  clearTimeout(playerCloseTimer);
+  $("player-view").classList.remove("closing");
+  $("player-view").hidden = false;
 }
 function closePlayer() {
-  $("player-view").hidden = true;
+  const view = $("player-view");
+  if (view.hidden) return;
+  // Let the sheet slide down before hiding it.
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (reduced) {
+    view.hidden = true;
+    return;
+  }
+  view.classList.add("closing");
+  clearTimeout(playerCloseTimer);
+  playerCloseTimer = setTimeout(() => {
+    view.hidden = true;
+    view.classList.remove("closing");
+  }, 320);
 }
 
 // ── Infographic viewer ───────────────────────────────────────────────────────
@@ -961,10 +1108,11 @@ function restoreLastPlayed() {
     if (!last?.episodeId) return;
     $("mini-player").hidden = false;
     $("mini-title").textContent = last.episodeTitle || "Last played";
-    $("mini-series").textContent = last.seriesName || "";
+    $("mini-series").textContent = last.seriesName ? seriesDisplay(last.seriesName).title : "";
     const miniArt = $("mini-artwork");
-    miniArt.setAttribute("style", artworkStyle(last.seriesName || "My Learnings"));
-    miniArt.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>`;
+    const lastName = last.seriesName || "My Learnings";
+    miniArt.innerHTML = artworkHtml(lastName, { title: false }) + miniArtworkHtml(lastName);
+    applySeriesVars($("mini-player"), lastName);
     const progress = getProgress(last.episodeId);
     if (progress?.duration) {
       $("mini-progress-fill").style.width =
@@ -994,6 +1142,25 @@ async function resumeLastPlayed() {
 }
 
 // ── Pull-to-refresh ──────────────────────────────────────────────────────────
+
+// Frosted header once content scrolls beneath it (visual only).
+function attachHeaderScrollState(scrollEl, threshold = 8) {
+  const header = scrollEl.closest(".view")?.querySelector(".app-header");
+  if (!header) return;
+  let ticking = false;
+  scrollEl.addEventListener(
+    "scroll",
+    () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        header.classList.toggle("scrolled", scrollEl.scrollTop > threshold);
+        ticking = false;
+      });
+    },
+    { passive: true }
+  );
+}
 
 function attachPullToRefresh(scrollEl, onRefresh) {
   let startY = null;
@@ -1175,6 +1342,8 @@ function wireControls() {
   });
 
   attachPullToRefresh($("library-scroll"), () => loadLibrary({ quiet: true }));
+  attachHeaderScrollState($("library-scroll"));
+  attachHeaderScrollState($("series-scroll"), 220);
   attachPullToRefresh($("series-scroll"), () => loadEpisodes({ quiet: true }));
 }
 

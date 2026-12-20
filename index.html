@@ -8,7 +8,7 @@
 
   <!-- PWA -->
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#0a0a12">
+  <meta name="theme-color" content="#0e0d10">
 
   <!-- iOS home-screen app -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -27,7 +27,11 @@
   <!-- ── Sign-in screen ─────────────────────────────────────────────── -->
   <section id="signin-view" class="view" hidden>
     <div class="signin-card">
-      <img class="signin-icon" src="./icon-192.png" alt="" width="96" height="96">
+      <div class="signin-mark" aria-hidden="true">
+        <span class="ring"></span>
+        <img class="signin-icon" src="./icon-192.png" alt="" width="96" height="96">
+      </div>
+      <p class="signin-kicker">Deep-dive listening</p>
       <h1>My Learnings</h1>
       <p class="signin-sub">
         Your deep-dive podcast series, straight from OneDrive.
@@ -39,9 +43,11 @@
       </div>
       <p id="signin-error" class="error-text" hidden></p>
       <button id="signin-button" class="primary-button" type="button">
+        <svg viewBox="0 0 21 21" aria-hidden="true"><path fill="#f25022" d="M0 0h10v10H0z"/><path fill="#7fba00" d="M11 0h10v10H11z"/><path fill="#00a4ef" d="M0 11h10v10H0z"/><path fill="#ffb900" d="M11 11h10v10H11z"/></svg>
         Sign in with Microsoft
       </button>
       <p class="signin-note">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9V6z"/></svg>
         Read-only access to your OneDrive. Your audio never leaves your account.
       </p>
     </div>
@@ -51,8 +57,8 @@
   <section id="library-view" class="view" hidden>
     <header class="app-header">
       <div>
-        <h1>Library</h1>
         <p class="header-sub">My Learnings</p>
+        <h1>Library</h1>
       </div>
       <div class="header-actions">
         <button id="library-refresh" class="icon-button" type="button" aria-label="Refresh">
@@ -74,6 +80,7 @@
       <button id="series-back" class="icon-button" type="button" aria-label="Back to library">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
       </button>
+      <span id="series-header-title" class="header-title" aria-hidden="true"></span>
       <div class="header-actions">
         <button id="series-refresh" class="icon-button" type="button" aria-label="Refresh episodes">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4z"/></svg>
@@ -98,13 +105,15 @@
       </span>
     </button>
     <button id="mini-skip-back" class="player-icon-button" type="button" aria-label="Back 15 seconds">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18V6l-8.5 6L11 18zm.5-6 8.5 6V6l-8.5 6z" transform="scale(-1,1) translate(-24,0)"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5V1.6L7.5 5.6l4.5 4V6.6a6.4 6.4 0 1 1-6.4 6.4H3.6a8.4 8.4 0 1 0 8.4-8.5z"/></svg>
+      <span class="skip-num" aria-hidden="true">15</span>
     </button>
     <button id="mini-play" class="player-icon-button mini-play" type="button" aria-label="Play or pause">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path id="mini-play-path" d="M8 5v14l11-7z"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path id="mini-play-path" d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z"/></svg>
     </button>
     <button id="mini-skip-forward" class="player-icon-button" type="button" aria-label="Forward 30 seconds">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5V1.6l4.5 4-4.5 4V6.6a6.4 6.4 0 1 0 6.4 6.4h2a8.4 8.4 0 1 1-8.4-8.5z"/></svg>
+      <span class="skip-num" aria-hidden="true">30</span>
     </button>
   </div>
 
@@ -143,27 +152,30 @@
 
     <div class="player-controls">
       <button id="btn-prev" class="control-button" type="button" aria-label="Previous episode">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.5a1 1 0 0 1 1 1v11a1 1 0 0 1-2 0v-11a1 1 0 0 1 1-1zm12 1.2v10.6a1 1 0 0 1-1.55.83l-7.9-5.3a1 1 0 0 1 0-1.66l7.9-5.3a1 1 0 0 1 1.55.83z"/></svg>
       </button>
       <button id="btn-back" class="control-button skip-button" type="button" aria-label="Back 15 seconds">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5V1.6L7.5 5.6l4.5 4V6.6a6.4 6.4 0 1 1-6.4 6.4H3.6a8.4 8.4 0 1 0 8.4-8.5z"/></svg>
         <span>15</span>
       </button>
       <button id="btn-play" class="play-button" type="button" aria-label="Play or pause">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-path" d="M8 5v14l11-7z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-path" d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z"/></svg>
       </button>
       <button id="btn-forward" class="control-button skip-button" type="button" aria-label="Forward 30 seconds">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5V1.6l4.5 4-4.5 4V6.6a6.4 6.4 0 1 0 6.4 6.4h2a8.4 8.4 0 1 1-8.4-8.5z"/></svg>
         <span>30</span>
       </button>
       <button id="btn-next" class="control-button" type="button" aria-label="Next episode">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 5.5a1 1 0 0 0-1 1v11a1 1 0 0 0 2 0v-11a1 1 0 0 0-1-1zm-12 1.2v10.6a1 1 0 0 0 1.55.83l7.9-5.3a1 1 0 0 0 0-1.66l-7.9-5.3A1 1 0 0 0 5.5 6.7z"/></svg>
       </button>
     </div>
 
     <div class="player-extras">
       <button id="btn-speed" class="pill-button" type="button" aria-label="Playback speed">1×</button>
-      <button id="btn-infographic" class="pill-button infographic-button" type="button" hidden>Infographic</button>
+      <button id="btn-infographic" class="pill-button infographic-button" type="button" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+        Infographic
+      </button>
       <button id="btn-download" class="pill-button" type="button">Download</button>
     </div>
   </section>
