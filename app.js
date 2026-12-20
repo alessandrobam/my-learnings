@@ -1,0 +1,1019 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// My Learnings — PWA podcast player for OneDrive learning series.
+// Series = subfolders of CONFIG.rootFolderPath; episodes = audio files inside.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { CONFIG, isConfigured } from "./config.js";
+import {
+  handleRedirect,
+  isSignedIn,
+  signIn,
+  signOut,
+} from "./auth.js";
+import {
+  AuthRequiredError,
+  listSeries,
+  listEpisodes,
+  getFreshDownloadUrl,
+  downloadEpisodeBlob,
+} from "./graph.js";
+
+// ── Constants & state ────────────────────────────────────────────────────────
+
+const AUDIO_CACHE = "learnings-audio-v1";
+const PROGRESS_KEY = "learnings.progress.v1";
+const SPEED_KEY = "learnings.speed.v1";
+const LAST_PLAYED_KEY = "learnings.lastPlayed.v1";
+const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const PLAY_PATH = "M8 5v14l11-7z";
+const PAUSE_PATH = "M6 5h4v14H6zM14 5h4v14h-4z";
+const HEADPHONES_PATH =
+  "M12 1c-4.97 0-9 4.03-9 9v7c0 1.66 1.34 3 3 3h3v-8H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-4v8h3c1.66 0 3-1.34 3-3v-7c0-4.97-4.03-9-9-9z";
+
+const state = {
+  series: [],
+  currentSeries: null,
+  episodes: [],
+  queue: null, // { series, episodes, index }
+  downloadedIds: new Set(),
+  downloading: new Map(), // episodeId -> 0..1 | null
+  speed: Number(localStorage.getItem(SPEED_KEY)) || 1,
+  scrubbing: false,
+  pendingSeek: null,
+  lastKnownPosition: 0,
+  retriedFreshUrl: false,
+  objectUrl: null,
+  playingFromCache: false,
+  lastProgressSave: 0,
+};
+
+const $ = (id) => document.getElementById(id);
+const audio = $("audio");
+
+// ── Small helpers ────────────────────────────────────────────────────────────
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function formatBytes(bytes) {
+  if (!bytes && bytes !== 0) return "";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+// Stable per-series artwork color derived from the series name.
+function hueFromName(name) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return 250 + (hash % 110); // violet → magenta → rose range
+}
+
+function artworkStyle(name) {
+  const hue = hueFromName(name);
+  return `background: linear-gradient(150deg, hsl(${hue} 72% 54%), hsl(${(hue + 45) % 360} 78% 32%))`;
+}
+
+function artworkHtml(seriesName, { title = true } = {}) {
+  return `
+    <div class="artwork" style="${artworkStyle(seriesName)}">
+      <svg class="artwork-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>
+      ${title ? `<div class="artwork-title">${escapeHtml(seriesName)}</div>` : ""}
+    </div>`;
+}
+
+let toastTimer = null;
+function toast(message, ms = 4200) {
+  const el = $("toast");
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
+}
+
+// ── Progress persistence ─────────────────────────────────────────────────────
+
+function loadProgress() {
+  try {
+    return JSON.parse(localStorage.getItem(PROGRESS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function getProgress(episodeId) {
+  return loadProgress()[episodeId] || null;
+}
+
+function saveProgress(episodeId, patch) {
+  const all = loadProgress();
+  all[episodeId] = { ...(all[episodeId] || {}), ...patch, updatedAt: Date.now() };
+  localStorage.setItem(PROGRESS_KEY, JSON.stringify(all));
+}
+
+function currentEpisode() {
+  return state.queue ? state.queue.episodes[state.queue.index] : null;
+}
+
+function persistCurrentProgress(force = false) {
+  const episode = currentEpisode();
+  if (!episode || !Number.isFinite(audio.duration) || audio.duration === 0) return;
+  const now = Date.now();
+  if (!force && now - state.lastProgressSave < 4000) return;
+  state.lastProgressSave = now;
+  const ratio = audio.currentTime / audio.duration;
+  saveProgress(episode.id, {
+    position: audio.currentTime,
+    duration: audio.duration,
+    played: ratio >= 0.95,
+  });
+}
+
+// ── Offline downloads (Cache Storage) ────────────────────────────────────────
+
+const cacheKeyFor = (episodeId) =>
+  `https://offline.learnings.local/audio/${encodeURIComponent(episodeId)}`;
+
+async function refreshDownloadedIds() {
+  try {
+    const cache = await caches.open(AUDIO_CACHE);
+    const keys = await cache.keys();
+    state.downloadedIds = new Set(
+      keys.map((req) => decodeURIComponent(new URL(req.url).pathname.split("/").pop()))
+    );
+  } catch {
+    state.downloadedIds = new Set();
+  }
+}
+
+async function getCachedAudioUrl(episodeId) {
+  try {
+    const cache = await caches.open(AUDIO_CACHE);
+    const response = await cache.match(cacheKeyFor(episodeId));
+    if (!response) return null;
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+async function downloadEpisode(episode) {
+  if (state.downloading.has(episode.id) || state.downloadedIds.has(episode.id)) return;
+  state.downloading.set(episode.id, 0);
+  updateDownloadUi(episode.id);
+  try {
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+    const blob = await downloadEpisodeBlob(episode, (ratio) => {
+      state.downloading.set(episode.id, ratio);
+      updateDownloadUi(episode.id);
+    });
+    const cache = await caches.open(AUDIO_CACHE);
+    await cache.put(
+      cacheKeyFor(episode.id),
+      new Response(blob, {
+        headers: {
+          "Content-Type": blob.type || "audio/mp4",
+          "Content-Length": String(blob.size),
+        },
+      })
+    );
+    state.downloadedIds.add(episode.id);
+    toast(`Downloaded “${episode.title}” for offline listening.`);
+  } catch (error) {
+    if (error instanceof AuthRequiredError) return showSignIn();
+    toast(`Download failed: ${error.message}`);
+  } finally {
+    state.downloading.delete(episode.id);
+    updateDownloadUi(episode.id);
+    renderStorageFooter();
+  }
+}
+
+async function deleteDownload(episode) {
+  try {
+    const cache = await caches.open(AUDIO_CACHE);
+    await cache.delete(cacheKeyFor(episode.id));
+    state.downloadedIds.delete(episode.id);
+    toast("Download removed.");
+  } catch {
+    toast("Could not remove the download.");
+  }
+  updateDownloadUi(episode.id);
+  renderStorageFooter();
+}
+
+// ── Views ────────────────────────────────────────────────────────────────────
+
+function showView(name) {
+  $("signin-view").hidden = name !== "signin";
+  $("library-view").hidden = name !== "library";
+  $("series-view").hidden = name !== "series";
+}
+
+function showSignIn(errorMessage) {
+  showView("signin");
+  const warning = $("setup-warning");
+  const button = $("signin-button");
+  warning.hidden = isConfigured();
+  button.disabled = !isConfigured();
+  const errorEl = $("signin-error");
+  errorEl.hidden = !errorMessage;
+  errorEl.textContent = errorMessage || "";
+}
+
+function statusHtml({ loading = false, title = "", message = "", retryId = null }) {
+  return `
+    <div class="status-box">
+      ${loading ? '<div class="spinner"></div>' : ""}
+      ${title ? `<strong>${escapeHtml(title)}</strong>` : ""}
+      ${message ? `<span>${escapeHtml(message)}</span>` : ""}
+      ${retryId ? `<button class="retry-button" id="${retryId}" type="button">Try again</button>` : ""}
+    </div>`;
+}
+
+// ── Library ──────────────────────────────────────────────────────────────────
+
+async function loadLibrary({ quiet = false } = {}) {
+  const status = $("library-status");
+  if (!quiet && state.series.length === 0) {
+    status.innerHTML = statusHtml({ loading: true, message: "Loading your series…" });
+  }
+  try {
+    state.series = await listSeries();
+    status.innerHTML = state.series.length
+      ? ""
+      : statusHtml({
+          title: "No series yet",
+          message: `No folders found in OneDrive under “${CONFIG.rootFolderPath}”. Add a topic folder there and it will appear here.`,
+        });
+    renderSeries();
+    renderStorageFooter();
+  } catch (error) {
+    if (error instanceof AuthRequiredError) return showSignIn();
+    status.innerHTML = statusHtml({
+      title: "Couldn't load your library",
+      message: error.message,
+      retryId: "library-retry",
+    });
+    $("library-retry")?.addEventListener("click", () => loadLibrary());
+  }
+}
+
+function renderSeries() {
+  $("series-list").innerHTML = state.series
+    .map(
+      (series) => `
+      <button class="series-card" type="button" data-series-id="${escapeHtml(series.id)}">
+        ${artworkHtml(series.name)}
+        <div class="series-name">${escapeHtml(series.name)}</div>
+        <div class="series-meta">${
+          series.childCount != null
+            ? `${series.childCount} episode${series.childCount === 1 ? "" : "s"}`
+            : "Series"
+        }</div>
+      </button>`
+    )
+    .join("");
+  document.querySelectorAll("[data-series-id]").forEach((card) => {
+    card.addEventListener("click", () => {
+      const series = state.series.find((s) => s.id === card.dataset.seriesId);
+      if (series) openSeries(series);
+    });
+  });
+}
+
+async function renderStorageFooter() {
+  const footer = $("storage-footer");
+  const count = state.downloadedIds.size;
+  let usageText = "";
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    if (estimate?.usage) usageText = ` · ${formatBytes(estimate.usage)} used on this device`;
+  } catch { /* ignore */ }
+  footer.hidden = false;
+  footer.innerHTML =
+    count === 0
+      ? `Tip: download episodes to listen offline${usageText}.`
+      : `${count} episode${count === 1 ? "" : "s"} downloaded for offline listening${usageText}.<br>
+         <button id="clear-downloads" type="button">Remove all downloads</button>`;
+  $("clear-downloads")?.addEventListener("click", async () => {
+    if (!confirm("Remove all downloaded episodes from this device?")) return;
+    await caches.delete(AUDIO_CACHE);
+    state.downloadedIds.clear();
+    renderStorageFooter();
+    if (state.currentSeries) renderEpisodes();
+    updatePlayerDownloadButton();
+    toast("All downloads removed.");
+  });
+}
+
+// ── Series detail ────────────────────────────────────────────────────────────
+
+async function openSeries(series) {
+  state.currentSeries = series;
+  state.episodes = [];
+  showView("series");
+  $("series-scroll").scrollTop = 0;
+  renderSeriesHero();
+  $("episode-list").innerHTML = "";
+  await loadEpisodes();
+}
+
+async function loadEpisodes({ quiet = false } = {}) {
+  const series = state.currentSeries;
+  if (!series) return;
+  const status = $("series-status");
+  if (!quiet && state.episodes.length === 0) {
+    status.innerHTML = statusHtml({ loading: true, message: "Loading episodes…" });
+  }
+  try {
+    const episodes = await listEpisodes(series.id);
+    if (state.currentSeries?.id !== series.id) return; // user navigated away
+    state.episodes = episodes;
+    status.innerHTML = episodes.length
+      ? ""
+      : statusHtml({
+          title: "No episodes yet",
+          message: "No audio files in this folder yet.",
+        });
+    renderSeriesHero();
+    renderEpisodes();
+  } catch (error) {
+    if (error instanceof AuthRequiredError) return showSignIn();
+    status.innerHTML = statusHtml({
+      title: "Couldn't load episodes",
+      message: error.message,
+      retryId: "series-retry",
+    });
+    $("series-retry")?.addEventListener("click", () => loadEpisodes());
+  }
+}
+
+function renderSeriesHero() {
+  const series = state.currentSeries;
+  if (!series) return;
+  const totalMs = state.episodes.reduce((sum, ep) => sum + (ep.durationMs || 0), 0);
+  const meta = state.episodes.length
+    ? `${state.episodes.length} episode${state.episodes.length === 1 ? "" : "s"}` +
+      (totalMs ? ` · ${formatTime(totalMs / 1000)} total` : "")
+    : "Loading…";
+  $("series-hero").innerHTML = `
+    <div class="hero-row">
+      <div class="hero-artwork">${artworkHtml(series.name)}</div>
+      <div class="hero-text">
+        <h2>${escapeHtml(series.name)}</h2>
+        <p>${escapeHtml(meta)}</p>
+      </div>
+    </div>
+    <div class="hero-actions">
+      <button class="hero-play" id="hero-play" type="button" ${state.episodes.length ? "" : "disabled"}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLAY_PATH}"/></svg>
+        Play
+      </button>
+    </div>`;
+  $("hero-play")?.addEventListener("click", () => {
+    if (!state.episodes.length) return;
+    // Resume the first unfinished episode, else start from the top.
+    const index = state.episodes.findIndex((ep) => !getProgress(ep.id)?.played);
+    playFromQueue(series, state.episodes, index === -1 ? 0 : index);
+  });
+}
+
+function episodeMetaHtml(episode) {
+  const progress = getProgress(episode.id);
+  const parts = [];
+  if (progress?.played) {
+    parts.push('<span class="played-label">Played</span>');
+  } else if (progress?.position > 5 && progress?.duration) {
+    const remaining = Math.max(progress.duration - progress.position, 0);
+    parts.push(`<span>${formatTime(remaining)} left</span>`);
+  } else if (episode.durationMs) {
+    parts.push(`<span>${formatTime(episode.durationMs / 1000)}</span>`);
+  }
+  if (episode.size) parts.push(`<span>${formatBytes(episode.size)}</span>`);
+  if (state.downloadedIds.has(episode.id)) {
+    parts.push(
+      `<span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>Downloaded</span>`
+    );
+  }
+  const ratio =
+    progress?.duration && !progress.played
+      ? Math.min(progress.position / progress.duration, 1)
+      : progress?.played
+        ? 1
+        : 0;
+  return `
+    <div class="episode-meta">${parts.join("<span aria-hidden='true'>·</span>")}</div>
+    ${ratio > 0 ? `<div class="episode-progress"><div class="episode-progress-fill" style="width:${(ratio * 100).toFixed(1)}%"></div></div>` : ""}`;
+}
+
+function downloadButtonHtml(episode) {
+  const downloading = state.downloading.has(episode.id);
+  const downloaded = state.downloadedIds.has(episode.id);
+  const ratio = state.downloading.get(episode.id);
+  let inner;
+  if (downloading) {
+    const circumference = 2 * Math.PI * 17;
+    const offset =
+      ratio == null ? circumference * 0.75 : circumference * (1 - ratio);
+    inner = `
+      <svg class="dl-ring" viewBox="0 0 40 40" aria-hidden="true">
+        <circle class="track" cx="20" cy="20" r="17"></circle>
+        <circle class="bar" cx="20" cy="20" r="17"
+          stroke-dasharray="${circumference.toFixed(1)}"
+          stroke-dashoffset="${offset.toFixed(1)}"></circle>
+      </svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>`;
+  } else if (downloaded) {
+    inner = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>`;
+  } else {
+    inner = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>`;
+  }
+  return `
+    <span class="episode-download ${downloaded ? "downloaded" : ""}"
+      data-download-id="${escapeHtml(episode.id)}"
+      role="button" tabindex="0"
+      aria-label="${downloaded ? "Remove download" : "Download for offline"}: ${escapeHtml(episode.title)}">
+      ${inner}
+    </span>`;
+}
+
+function renderEpisodes() {
+  const playingId = currentEpisode()?.id;
+  $("episode-list").innerHTML = state.episodes
+    .map((episode, index) => {
+      const progress = getProgress(episode.id);
+      const classes = [
+        "episode-row",
+        episode.id === playingId ? "playing" : "",
+        progress?.played ? "played" : "",
+      ].join(" ");
+      return `
+      <li>
+        <div class="${classes}" data-episode-index="${index}" role="button" tabindex="0"
+             aria-label="Play ${escapeHtml(episode.title)}">
+          <span class="episode-number">${index + 1}</span>
+          <span class="episode-main">
+            <span class="episode-title">${escapeHtml(episode.title)}</span>
+            ${episodeMetaHtml(episode)}
+          </span>
+          ${downloadButtonHtml(episode)}
+        </div>
+      </li>`;
+    })
+    .join("");
+
+  document.querySelectorAll("[data-episode-index]").forEach((row) => {
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("[data-download-id]")) return;
+      const index = Number(row.dataset.episodeIndex);
+      const episode = state.episodes[index];
+      if (currentEpisode()?.id === episode.id && audio.src) {
+        togglePlay();
+        openPlayer();
+      } else {
+        playFromQueue(state.currentSeries, state.episodes, index);
+      }
+    });
+  });
+  document.querySelectorAll("[data-download-id]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const episode = state.episodes.find((ep) => ep.id === button.dataset.downloadId);
+      if (!episode || state.downloading.has(episode.id)) return;
+      if (state.downloadedIds.has(episode.id)) {
+        if (confirm(`Remove the offline download of “${episode.title}”?`)) {
+          deleteDownload(episode);
+        }
+      } else {
+        downloadEpisode(episode);
+      }
+    });
+  });
+}
+
+// Refresh just the download affordance for one episode (list + player).
+function updateDownloadUi(episodeId) {
+  const episode =
+    state.episodes.find((ep) => ep.id === episodeId) ||
+    (currentEpisode()?.id === episodeId ? currentEpisode() : null);
+  if (episode && state.currentSeries) {
+    const existing = document.querySelector(
+      `[data-download-id="${CSS.escape(episodeId)}"]`
+    );
+    if (existing) {
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = downloadButtonHtml(episode);
+      const fresh = wrapper.firstElementChild;
+      existing.replaceWith(fresh);
+      fresh.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (state.downloading.has(episode.id)) return;
+        if (state.downloadedIds.has(episode.id)) {
+          if (confirm(`Remove the offline download of “${episode.title}”?`)) {
+            deleteDownload(episode);
+          }
+        } else {
+          downloadEpisode(episode);
+        }
+      });
+    }
+    // Downloaded badge in the meta line changes too; re-render rows quietly
+    // only when a download finished (not on every progress tick).
+    if (!state.downloading.has(episodeId)) renderEpisodes();
+  }
+  if (currentEpisode()?.id === episodeId) updatePlayerDownloadButton();
+}
+
+// ── Playback ─────────────────────────────────────────────────────────────────
+
+async function playFromQueue(series, episodes, index, { autoplay = true } = {}) {
+  state.queue = { series, episodes, index };
+  await loadCurrentEpisode({ autoplay });
+}
+
+async function loadCurrentEpisode({ autoplay = true, seekTo = null } = {}) {
+  const episode = currentEpisode();
+  const series = state.queue.series;
+  if (!episode) return;
+
+  persistCurrentProgress(true);
+  state.retriedFreshUrl = false;
+  state.lastKnownPosition = 0;
+
+  const progress = getProgress(episode.id);
+  state.pendingSeek =
+    seekTo ??
+    (progress && !progress.played && progress.position > 5
+      ? progress.position
+      : null);
+
+  if (state.objectUrl) {
+    URL.revokeObjectURL(state.objectUrl);
+    state.objectUrl = null;
+  }
+
+  const cachedUrl = state.downloadedIds.has(episode.id)
+    ? await getCachedAudioUrl(episode.id)
+    : null;
+  state.playingFromCache = Boolean(cachedUrl);
+  if (cachedUrl) state.objectUrl = cachedUrl;
+
+  audio.src = cachedUrl || episode.downloadUrl || "";
+  audio.playbackRate = state.speed;
+
+  localStorage.setItem(
+    LAST_PLAYED_KEY,
+    JSON.stringify({
+      seriesId: series.id,
+      seriesName: series.name,
+      episodeId: episode.id,
+      episodeTitle: episode.title,
+    })
+  );
+
+  syncPlayerUi();
+  if (state.currentSeries?.id === series.id) renderEpisodes();
+
+  if (autoplay) {
+    try {
+      await audio.play();
+    } catch {
+      // Autoplay restrictions or a stale URL: the error handler / user tap
+      // will recover. Keep the mini player visible either way.
+    }
+  }
+}
+
+function togglePlay() {
+  if (!audio.src) return;
+  if (audio.paused) audio.play().catch(() => {});
+  else audio.pause();
+}
+
+function skipBy(seconds) {
+  if (!Number.isFinite(audio.duration)) return;
+  audio.currentTime = Math.min(
+    Math.max(audio.currentTime + seconds, 0),
+    audio.duration
+  );
+}
+
+async function playAdjacent(offset, { autoplay = true } = {}) {
+  if (!state.queue) return;
+  const nextIndex = state.queue.index + offset;
+  if (nextIndex < 0 || nextIndex >= state.queue.episodes.length) return;
+  persistCurrentProgress(true);
+  state.queue.index = nextIndex;
+  await loadCurrentEpisode({ autoplay });
+}
+
+function setSpeed(speed) {
+  state.speed = speed;
+  audio.playbackRate = speed;
+  localStorage.setItem(SPEED_KEY, String(speed));
+  $("btn-speed").textContent = `${speed}×`;
+}
+
+// ── Player UI sync ───────────────────────────────────────────────────────────
+
+function syncPlayerUi() {
+  const episode = currentEpisode();
+  const series = state.queue?.series;
+  if (!episode || !series) return;
+
+  $("mini-player").hidden = false;
+  $("mini-title").textContent = episode.title;
+  $("mini-series").textContent = series.name;
+  const miniArt = $("mini-artwork");
+  miniArt.setAttribute("style", artworkStyle(series.name));
+  miniArt.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>`;
+
+  $("player-series-label").textContent = series.name;
+  $("player-artwork").innerHTML = artworkHtml(series.name);
+  $("player-title").textContent = episode.title;
+  $("player-subtitle").textContent = series.name;
+
+  $("btn-prev").disabled = state.queue.index === 0;
+  $("btn-next").disabled =
+    state.queue.index >= state.queue.episodes.length - 1;
+  setSpeed(state.speed);
+  updatePlayerDownloadButton();
+  updatePlayButtons();
+  updateSeekUi();
+  updateMediaSession();
+}
+
+function updatePlayButtons() {
+  const path = audio.paused ? PLAY_PATH : PAUSE_PATH;
+  $("play-path").setAttribute("d", path);
+  $("mini-play-path").setAttribute("d", path);
+}
+
+function updateSeekUi() {
+  const duration = audio.duration;
+  const current = state.scrubbing
+    ? (Number($("seek-bar").value) / 1000) * (duration || 0)
+    : audio.currentTime || 0;
+  if (!state.scrubbing && Number.isFinite(duration) && duration > 0) {
+    $("seek-bar").value = String(Math.round((audio.currentTime / duration) * 1000));
+  }
+  const playedPct =
+    Number.isFinite(duration) && duration > 0 ? (current / duration) * 100 : 0;
+  let bufferedPct = 0;
+  try {
+    if (audio.buffered.length && Number.isFinite(duration) && duration > 0) {
+      bufferedPct = (audio.buffered.end(audio.buffered.length - 1) / duration) * 100;
+    }
+  } catch { /* ignore */ }
+  const seek = $("seek-bar");
+  seek.style.setProperty("--played", `${playedPct}%`);
+  seek.style.setProperty("--buffered", `${Math.max(bufferedPct, playedPct)}%`);
+  $("time-current").textContent = formatTime(current);
+  $("time-remaining").textContent =
+    Number.isFinite(duration) && duration > 0
+      ? `-${formatTime(Math.max(duration - current, 0))}`
+      : "-0:00";
+  $("mini-progress-fill").style.width = `${playedPct}%`;
+}
+
+function updatePlayerDownloadButton() {
+  const episode = currentEpisode();
+  const button = $("btn-download");
+  if (!episode) return;
+  if (state.downloading.has(episode.id)) {
+    const ratio = state.downloading.get(episode.id);
+    button.textContent =
+      ratio == null ? "Downloading…" : `Downloading ${Math.round(ratio * 100)}%`;
+    button.classList.remove("downloaded");
+  } else if (state.downloadedIds.has(episode.id)) {
+    button.textContent = "Downloaded ✓";
+    button.classList.add("downloaded");
+  } else {
+    button.textContent = "Download";
+    button.classList.remove("downloaded");
+  }
+}
+
+function openPlayer() {
+  if (currentEpisode()) $("player-view").hidden = false;
+}
+function closePlayer() {
+  $("player-view").hidden = true;
+}
+
+// ── Media Session (lock screen / Control Center) ─────────────────────────────
+
+function updateMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const episode = currentEpisode();
+  const series = state.queue?.series;
+  if (!episode || !series) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: episode.title,
+    artist: series.name,
+    album: "My Learnings",
+    artwork: [
+      { src: new URL("icon-192.png", location.href).href, sizes: "192x192", type: "image/png" },
+      { src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" },
+    ],
+  });
+  navigator.mediaSession.setActionHandler("play", () => audio.play().catch(() => {}));
+  navigator.mediaSession.setActionHandler("pause", () => audio.pause());
+  navigator.mediaSession.setActionHandler("seekbackward", (d) => skipBy(-(d.seekOffset || 15)));
+  navigator.mediaSession.setActionHandler("seekforward", (d) => skipBy(d.seekOffset || 30));
+  navigator.mediaSession.setActionHandler("previoustrack", () => playAdjacent(-1));
+  navigator.mediaSession.setActionHandler("nexttrack", () => playAdjacent(1));
+  try {
+    navigator.mediaSession.setActionHandler("seekto", (d) => {
+      if (d.seekTime != null) audio.currentTime = d.seekTime;
+    });
+  } catch { /* older Safari */ }
+}
+
+function updatePositionState() {
+  if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+  if (!Number.isFinite(audio.duration) || audio.duration === 0) return;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration: audio.duration,
+      playbackRate: audio.playbackRate,
+      position: Math.min(audio.currentTime, audio.duration),
+    });
+  } catch { /* ignore */ }
+}
+
+// ── Audio element events ─────────────────────────────────────────────────────
+
+audio.addEventListener("loadedmetadata", () => {
+  if (state.pendingSeek != null && Number.isFinite(audio.duration)) {
+    audio.currentTime = Math.min(state.pendingSeek, Math.max(audio.duration - 2, 0));
+    state.pendingSeek = null;
+  }
+  audio.playbackRate = state.speed;
+  updateSeekUi();
+  updatePositionState();
+});
+
+audio.addEventListener("play", () => {
+  updatePlayButtons();
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+});
+audio.addEventListener("pause", () => {
+  updatePlayButtons();
+  persistCurrentProgress(true);
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+});
+audio.addEventListener("timeupdate", () => {
+  state.lastKnownPosition = audio.currentTime;
+  updateSeekUi();
+  persistCurrentProgress();
+  updatePositionState();
+});
+audio.addEventListener("progress", updateSeekUi);
+audio.addEventListener("durationchange", updateSeekUi);
+audio.addEventListener("ratechange", updatePositionState);
+
+audio.addEventListener("ended", async () => {
+  const episode = currentEpisode();
+  if (episode) {
+    saveProgress(episode.id, {
+      position: audio.duration || 0,
+      duration: audio.duration || episode.durationMs / 1000 || 0,
+      played: true,
+    });
+  }
+  if (state.currentSeries?.id === state.queue?.series.id) renderEpisodes();
+  if (state.queue && state.queue.index < state.queue.episodes.length - 1) {
+    await playAdjacent(1);
+  } else {
+    updatePlayButtons();
+    toast("Series finished. Nice work.");
+  }
+});
+
+// Stale downloadUrl recovery: refetch a fresh URL and resume in place.
+audio.addEventListener("error", async () => {
+  const episode = currentEpisode();
+  if (!episode || !audio.src) return;
+  if (state.playingFromCache) {
+    toast("Offline copy couldn't be played. Try removing and re-downloading it.");
+    return;
+  }
+  if (state.retriedFreshUrl) {
+    toast("Playback failed. Check your connection and try again.");
+    return;
+  }
+  state.retriedFreshUrl = true;
+  const resumeAt = state.lastKnownPosition || getProgress(episode.id)?.position || 0;
+  const wasPlaying = !audio.paused;
+  try {
+    const freshUrl = await getFreshDownloadUrl(episode.id);
+    if (!freshUrl) throw new Error("No download URL returned");
+    episode.downloadUrl = freshUrl;
+    state.pendingSeek = resumeAt > 5 ? resumeAt : null;
+    audio.src = freshUrl;
+    if (wasPlaying) await audio.play().catch(() => {});
+  } catch (error) {
+    if (error instanceof AuthRequiredError) return showSignIn();
+    toast("Playback failed. Check your connection and try again.");
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) persistCurrentProgress(true);
+});
+window.addEventListener("pagehide", () => persistCurrentProgress(true));
+
+// ── Restore last-played into the mini player ─────────────────────────────────
+
+function restoreLastPlayed() {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_PLAYED_KEY));
+    if (!last?.episodeId) return;
+    $("mini-player").hidden = false;
+    $("mini-title").textContent = last.episodeTitle || "Last played";
+    $("mini-series").textContent = last.seriesName || "";
+    const miniArt = $("mini-artwork");
+    miniArt.setAttribute("style", artworkStyle(last.seriesName || "My Learnings"));
+    miniArt.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${HEADPHONES_PATH}"/></svg>`;
+    const progress = getProgress(last.episodeId);
+    if (progress?.duration) {
+      $("mini-progress-fill").style.width =
+        `${Math.min((progress.position / progress.duration) * 100, 100)}%`;
+    }
+  } catch { /* ignore */ }
+}
+
+async function resumeLastPlayed() {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_PLAYED_KEY));
+    if (!last?.seriesId) return;
+    toast("Loading episode…", 2000);
+    const episodes = await listEpisodes(last.seriesId);
+    const index = episodes.findIndex((ep) => ep.id === last.episodeId);
+    if (index === -1) return toast("That episode is no longer in OneDrive.");
+    await playFromQueue(
+      { id: last.seriesId, name: last.seriesName },
+      episodes,
+      index
+    );
+    openPlayer();
+  } catch (error) {
+    if (error instanceof AuthRequiredError) return showSignIn();
+    toast(`Couldn't resume: ${error.message}`);
+  }
+}
+
+// ── Pull-to-refresh ──────────────────────────────────────────────────────────
+
+function attachPullToRefresh(scrollEl, onRefresh) {
+  let startY = null;
+  let pulling = false;
+  scrollEl.addEventListener(
+    "touchstart",
+    (event) => {
+      startY = scrollEl.scrollTop <= 0 ? event.touches[0].clientY : null;
+      pulling = false;
+    },
+    { passive: true }
+  );
+  scrollEl.addEventListener(
+    "touchmove",
+    (event) => {
+      if (startY == null) return;
+      const delta = event.touches[0].clientY - startY;
+      pulling = delta > 72 && scrollEl.scrollTop <= 0;
+      $("ptr").classList.toggle("visible", pulling);
+    },
+    { passive: true }
+  );
+  scrollEl.addEventListener("touchend", async () => {
+    if (pulling) {
+      pulling = false;
+      try {
+        await onRefresh();
+      } finally {
+        $("ptr").classList.remove("visible");
+      }
+    }
+    startY = null;
+  });
+}
+
+// ── Wire up controls ─────────────────────────────────────────────────────────
+
+function wireControls() {
+  $("signin-button").addEventListener("click", () => {
+    signIn().catch((error) => showSignIn(error.message));
+  });
+  $("signout-button").addEventListener("click", () => {
+    if (confirm("Sign out of My Learnings?")) signOut();
+  });
+  $("library-refresh").addEventListener("click", () => loadLibrary({ quiet: true }));
+  $("series-refresh").addEventListener("click", () => loadEpisodes({ quiet: true }));
+  $("series-back").addEventListener("click", () => {
+    state.currentSeries = null;
+    showView("library");
+    loadLibrary({ quiet: true });
+  });
+
+  $("mini-open").addEventListener("click", () => {
+    if (currentEpisode()) openPlayer();
+    else resumeLastPlayed();
+  });
+  $("mini-play").addEventListener("click", () => {
+    if (currentEpisode()) togglePlay();
+    else resumeLastPlayed();
+  });
+  $("mini-skip-back").addEventListener("click", () => skipBy(-15));
+  $("mini-skip-forward").addEventListener("click", () => skipBy(30));
+
+  $("player-close").addEventListener("click", closePlayer);
+  $("btn-play").addEventListener("click", togglePlay);
+  $("btn-back").addEventListener("click", () => skipBy(-15));
+  $("btn-forward").addEventListener("click", () => skipBy(30));
+  $("btn-prev").addEventListener("click", () => playAdjacent(-1));
+  $("btn-next").addEventListener("click", () => playAdjacent(1));
+  $("btn-speed").addEventListener("click", () => {
+    const next = SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length];
+    setSpeed(next);
+    toast(`Speed ${next}×`, 1400);
+  });
+  $("btn-download").addEventListener("click", () => {
+    const episode = currentEpisode();
+    if (!episode || state.downloading.has(episode.id)) return;
+    if (state.downloadedIds.has(episode.id)) {
+      if (confirm(`Remove the offline download of “${episode.title}”?`)) {
+        deleteDownload(episode);
+      }
+    } else {
+      downloadEpisode(episode);
+    }
+  });
+
+  const seek = $("seek-bar");
+  seek.addEventListener("input", () => {
+    state.scrubbing = true;
+    updateSeekUi();
+  });
+  seek.addEventListener("change", () => {
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = (Number(seek.value) / 1000) * audio.duration;
+    }
+    state.scrubbing = false;
+    persistCurrentProgress(true);
+    updateSeekUi();
+  });
+
+  attachPullToRefresh($("library-scroll"), () => loadLibrary({ quiet: true }));
+  attachPullToRefresh($("series-scroll"), () => loadEpisodes({ quiet: true }));
+}
+
+// ── Init ─────────────────────────────────────────────────────────────────────
+
+async function init() {
+  wireControls();
+  setSpeed(state.speed);
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {
+      /* PWA still works without the service worker */
+    });
+  }
+
+  await refreshDownloadedIds();
+
+  let authError = null;
+  try {
+    await handleRedirect();
+  } catch (error) {
+    authError = error.message;
+  }
+
+  if (!isConfigured()) return showSignIn(authError);
+  if (!isSignedIn()) return showSignIn(authError);
+
+  showView("library");
+  restoreLastPlayed();
+  await loadLibrary();
+}
+
+init();
