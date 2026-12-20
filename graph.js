@@ -16,34 +16,45 @@ export class AuthRequiredError extends Error {
   }
 }
 
-async function graphFetch(path, { retryOn401 = true } = {}) {
+async function graphFetch(
+  path,
+  { retryOn401 = true, method = "GET", body = null, contentType = null } = {}
+) {
   const token = await getAccessToken();
   if (!token) throw new AuthRequiredError();
 
   const url = path.startsWith("http") ? path : `${GRAPH_BASE}${path}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const headers = { Authorization: `Bearer ${token}` };
+  if (contentType) headers["Content-Type"] = contentType;
+  const response = await fetch(url, { method, headers, body });
 
   if (response.status === 401 && retryOn401) {
     // Token may have been revoked early: refresh once and retry.
     const fresh = await getAccessToken({ forceRefresh: true });
     if (!fresh) throw new AuthRequiredError();
-    return graphFetch(path, { retryOn401: false });
+    return graphFetch(path, {
+      retryOn401: false,
+      method,
+      body,
+      contentType,
+    });
   }
   if (response.status === 401) throw new AuthRequiredError();
   if (!response.ok) {
     let detail = "";
     try {
-      const body = await response.json();
-      detail = body?.error?.message || "";
+      const errorBody = await response.json();
+      detail = errorBody?.error?.message || "";
     } catch {
       /* ignore */
     }
-    throw new Error(
+    const error = new Error(
       `OneDrive request failed (${response.status})${detail ? `: ${detail}` : ""}`
     );
+    error.status = response.status;
+    throw error;
   }
+  if (response.status === 204) return null;
   return response.json();
 }
 
@@ -234,4 +245,123 @@ async function readBlobWithProgress(response, expectedSize, onProgress) {
     onProgress(total ? Math.min(received / total, 1) : null);
   }
   return new Blob(chunks, { type: contentType });
+}
+
+// ── Lesson requests ──────────────────────────────────────────────────────────
+// In-app "New lesson" requests are small JSON files in a drive-root folder
+// (CONFIG.requestsFolderName), outside the series tree. An agent picks them
+// up, generates the series into Skills/My Learnings, and may flip the JSON
+// status to "done". Writing needs the Files.ReadWrite scope; a token issued
+// before that scope was added gets a 403 here (error.status === 403).
+
+function slugifyTopic(topic) {
+  const slug = String(topic)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+  return slug || "lesson";
+}
+
+// "2026-12-20T143000Z-langchain.json" — sortable, and the topic slug stays
+// readable even without downloading the file.
+function requestFileName(request) {
+  const stamp = request.requestedAt
+    .replace(/[-:]/g, "")
+    .replace(/\.\d+Z$/, "Z");
+  return `${stamp}-${slugifyTopic(request.topic)}.json`;
+}
+
+export async function submitLessonRequest(request) {
+  const folder = CONFIG.requestsFolderName;
+  try {
+    await graphFetch("/me/drive/root/children", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: folder,
+        folder: {},
+        "@microsoft.graph.conflictBehavior": "fail",
+      }),
+    });
+  } catch (error) {
+    // 409 = folder already exists, which is exactly what we want.
+    if (error.status !== 409) throw error;
+  }
+  const path =
+    `/me/drive/root:/${encodeURIComponent(folder)}` +
+    `/${encodeURIComponent(requestFileName(request))}:/content` +
+    `?@microsoft.graph.conflictBehavior=rename`;
+  return graphFetch(path, {
+    method: "PUT",
+    contentType: "application/json",
+    body: JSON.stringify(request, null, 2),
+  });
+}
+
+// Pending requests, newest first. Missing folder (404) simply means none
+// yet. Each JSON is tiny, so download up to 20 for the real topic/status;
+// fall back to parsing the filename when a download fails.
+export async function listLessonRequests() {
+  let items;
+  try {
+    items = await graphList(
+      `/me/drive/root:/${encodeURIComponent(CONFIG.requestsFolderName)}:` +
+        `/children?$top=100`
+    );
+  } catch (error) {
+    if (error.status === 404 || String(error?.message || "").includes("(404)")) {
+      return [];
+    }
+    throw error;
+  }
+  const files = items
+    .filter((item) => item.file && item.name.toLowerCase().endsWith(".json"))
+    .sort((a, b) => b.name.localeCompare(a.name))
+    .slice(0, 20);
+  const requests = await Promise.all(
+    files.map(async (file) => {
+      const fallback = requestFromFileName(file);
+      const url = file["@microsoft.graph.downloadUrl"];
+      if (!url) return fallback;
+      try {
+        const response = await fetch(url);
+        if (!response.ok) return fallback;
+        const data = await response.json();
+        return {
+          topic: data.topic || fallback.topic,
+          chapters: data.chapters ?? null,
+          length: data.length || null,
+          language: data.language || null,
+          status: data.status || "requested",
+          requestedAt: data.requestedAt || fallback.requestedAt,
+        };
+      } catch {
+        return fallback;
+      }
+    })
+  );
+  return requests.filter((request) => request.topic);
+}
+
+function requestFromFileName(file) {
+  const match = file.name.match(
+    /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-(.+)\.json$/i
+  );
+  if (!match) {
+    return {
+      topic: baseName(file.name),
+      status: "requested",
+      requestedAt: file.createdDateTime || null,
+    };
+  }
+  const [, y, mo, d, h, mi, s, slug] = match;
+  return {
+    topic: slug.replace(/-/g, " "),
+    status: "requested",
+    requestedAt: `${y}-${mo}-${d}T${h}:${mi}:${s}Z`,
+  };
 }

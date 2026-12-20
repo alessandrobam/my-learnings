@@ -16,6 +16,8 @@ import {
   listEpisodes,
   getFreshDownloadUrl,
   downloadEpisodeBlob,
+  submitLessonRequest,
+  listLessonRequests,
 } from "./graph.js";
 
 // ── Constants & state ────────────────────────────────────────────────────────
@@ -25,6 +27,7 @@ const PROGRESS_KEY = "learnings.progress.v1";
 const SPEED_KEY = "learnings.speed.v1";
 const LAST_PLAYED_KEY = "learnings.lastPlayed.v1";
 const SERIES_STATS_KEY = "learnings.seriesStats.v1";
+const LIBRARY_VIEW_KEY = "learnings.libraryView.v1";
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const PLAY_PATH = "M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z";
 const PAUSE_PATH = "M7 5h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm7 0h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z";
@@ -50,6 +53,9 @@ const state = {
   infographicZoomed: false,
   infographicRetried: false,
   infographicEpisodeId: null,
+  // Library layout: "list" (default) or "cards"; persisted per device.
+  libraryView: localStorage.getItem(LIBRARY_VIEW_KEY) === "cards" ? "cards" : "list",
+  lessonSubmitting: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -359,6 +365,8 @@ async function loadLibrary({ quiet = false } = {}) {
         });
     renderSeries();
     renderStorageFooter();
+    // Pending lesson requests ride along; never block the library on them.
+    refreshLessonRequests();
   } catch (error) {
     if (error instanceof AuthRequiredError) return showSignIn();
     status.innerHTML = statusHtml({
@@ -370,7 +378,8 @@ async function loadLibrary({ quiet = false } = {}) {
   }
 }
 
-function seriesCardHtml(series) {
+// Shared display data for a series in either library layout.
+function seriesSummary(series) {
   const { title, kicker } = seriesDisplay(series.name);
   const stats = loadSeriesStats()[series.id];
   const count = stats?.total ?? series.childCount;
@@ -386,11 +395,19 @@ function seriesCardHtml(series) {
       ratio = Math.max(ratio, 0.03);
     }
   }
+  return { title, kicker, meta, ratio, nowPlaying };
+}
+
+const NOW_BADGE_HTML =
+  '<span class="now-badge"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</span>';
+
+function seriesCardHtml(series) {
+  const { title, kicker, meta, ratio, nowPlaying } = seriesSummary(series);
   return `
       <button class="series-card" type="button" data-series-id="${escapeHtml(series.id)}">
         <div class="series-art">
           ${artworkHtml(series.name, { title: false })}
-          ${nowPlaying ? '<span class="now-badge"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</span>' : ""}
+          ${nowPlaying ? NOW_BADGE_HTML : ""}
         </div>
         ${kicker ? `<div class="series-kicker">${escapeHtml(kicker)}</div>` : ""}
         <div class="series-name">${escapeHtml(title)}</div>
@@ -399,12 +416,30 @@ function seriesCardHtml(series) {
       </button>`;
 }
 
+function seriesRowHtml(series) {
+  const { title, kicker, meta, ratio, nowPlaying } = seriesSummary(series);
+  return `
+      <button class="series-row" type="button" data-series-id="${escapeHtml(series.id)}">
+        <span class="series-row-art">
+          ${artworkHtml(series.name, { title: false })}
+          ${nowPlaying ? NOW_BADGE_HTML : ""}
+        </span>
+        <span class="series-row-main">
+          ${kicker ? `<span class="series-kicker">${escapeHtml(kicker)}</span>` : ""}
+          <span class="series-row-name">${escapeHtml(title)}</span>
+          <span class="series-meta">${meta}</span>
+          ${ratio > 0 ? `<span class="series-progress"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>` : ""}
+        </span>
+        <svg class="series-row-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"/></svg>
+      </button>`;
+}
+
 function renderSeries() {
-  $("series-list").innerHTML = state.series
-    .map(
-      (series) => `
-      ${seriesCardHtml(series)}`
-    )
+  const list = $("series-list");
+  const cards = state.libraryView === "cards";
+  list.className = cards ? "series-grid" : "series-list";
+  list.innerHTML = state.series
+    .map((series) => (cards ? seriesCardHtml(series) : seriesRowHtml(series)))
     .join("");
   document.querySelectorAll("[data-series-id]").forEach((card) => {
     card.addEventListener("click", () => {
@@ -412,6 +447,23 @@ function renderSeries() {
       if (series) openSeries(series);
     });
   });
+}
+
+function setLibraryView(view) {
+  state.libraryView = view === "cards" ? "cards" : "list";
+  try {
+    localStorage.setItem(LIBRARY_VIEW_KEY, state.libraryView);
+  } catch { /* private mode: choice just won't persist */ }
+  syncLibraryViewToggle();
+  renderSeries();
+}
+
+function syncLibraryViewToggle() {
+  const cards = state.libraryView === "cards";
+  $("view-list-button").setAttribute("aria-pressed", String(!cards));
+  $("view-cards-button").setAttribute("aria-pressed", String(cards));
+  $("view-list-button").classList.toggle("selected", !cards);
+  $("view-cards-button").classList.toggle("selected", cards);
 }
 
 async function renderStorageFooter() {
@@ -437,6 +489,149 @@ async function renderStorageFooter() {
     updatePlayerDownloadButton();
     toast("All downloads removed.");
   });
+}
+
+// ── Lesson requests ──────────────────────────────────────────────────────────
+// "+ New lesson" writes a JSON request file to OneDrive (graph.js); pending
+// requests are listed above the library until the series appears or the
+// request is marked done. All failures here are silent — the library itself
+// must never depend on them.
+
+const normalizeForMatch = (text) =>
+  String(text)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+function requestAlreadyInLibrary(request) {
+  const topic = normalizeForMatch(request.topic);
+  if (!topic) return false;
+  return state.series.some((series) => {
+    const name = normalizeForMatch(seriesDisplay(series.name).title);
+    const fullName = normalizeForMatch(series.name);
+    return (
+      name.includes(topic) ||
+      topic.includes(name) ||
+      fullName.includes(topic)
+    );
+  });
+}
+
+async function refreshLessonRequests() {
+  let requests;
+  try {
+    requests = await listLessonRequests();
+  } catch {
+    return; // offline, old token, missing folder: no section, no fuss
+  }
+  const pending = requests.filter(
+    (request) =>
+      request.status !== "done" && !requestAlreadyInLibrary(request)
+  );
+  const section = $("requests-section");
+  section.hidden = pending.length === 0;
+  $("requests-list").innerHTML = pending
+    .map((request) => {
+      const date = request.requestedAt
+        ? new Date(request.requestedAt).toLocaleDateString(undefined, {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : "";
+      const details = [
+        date ? `Requested ${date}` : "Requested",
+        request.chapters ? `${request.chapters} chapters` : "",
+        request.length === "shorter" ? "Shorter episodes" : "",
+        request.language || "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const chip =
+        request.status === "in-progress" ? "In progress" : "Requested";
+      return `
+      <div class="request-row">
+        <span class="request-main">
+          <span class="request-topic">${escapeHtml(request.topic)}</span>
+          <span class="request-meta">${escapeHtml(details)}</span>
+        </span>
+        <span class="request-chip">${escapeHtml(chip)}</span>
+      </div>`;
+    })
+    .join("");
+}
+
+function openLessonForm() {
+  $("lesson-view").hidden = false;
+  setTimeout(() => $("lesson-topic").focus(), 60);
+}
+
+function closeLessonForm() {
+  if (state.lessonSubmitting) return;
+  $("lesson-view").hidden = true;
+}
+
+function selectedLessonOption(group) {
+  return (
+    document.querySelector(
+      `[data-option-group="${group}"] button.selected`
+    )?.dataset.value || null
+  );
+}
+
+async function submitLessonForm(event) {
+  event.preventDefault();
+  if (state.lessonSubmitting) return;
+  const topic = $("lesson-topic").value.trim();
+  if (!topic) {
+    toast("Give the lesson a topic first.");
+    $("lesson-topic").focus();
+    return;
+  }
+  const request = {
+    type: "deep-dive-lesson-request",
+    version: 1,
+    topic,
+    chapters: Number(selectedLessonOption("chapters")) || 5,
+    length: selectedLessonOption("length") || "default",
+    language: selectedLessonOption("language") || "English",
+    status: "requested",
+    requestedAt: new Date().toISOString(),
+    source: "my-learnings-pwa",
+  };
+  const submitButton = $("lesson-submit");
+  state.lessonSubmitting = true;
+  submitButton.disabled = true;
+  submitButton.textContent = "Sending…";
+  try {
+    await submitLessonRequest(request);
+    state.lessonSubmitting = false;
+    closeLessonForm();
+    $("lesson-topic").value = "";
+    toast("Lesson requested — it'll appear here when ready.");
+    refreshLessonRequests();
+  } catch (error) {
+    if (error instanceof AuthRequiredError) {
+      state.lessonSubmitting = false;
+      closeLessonForm();
+      return showSignIn();
+    }
+    if (error.status === 403) {
+      // Token predates the Files.ReadWrite scope: re-consent fixes it.
+      toast(
+        "OneDrive write access isn't granted yet. Sign out and back in to approve it, then try again.",
+        6500
+      );
+    } else {
+      toast(`Couldn't send the request: ${error.message}`, 6500);
+    }
+  } finally {
+    state.lessonSubmitting = false;
+    submitButton.disabled = false;
+    submitButton.textContent = "Request lesson";
+  }
 }
 
 // ── Series detail ────────────────────────────────────────────────────────────
@@ -1206,6 +1401,28 @@ function wireControls() {
     if (confirm("Sign out of My Learnings?")) signOut();
   });
   $("library-refresh").addEventListener("click", () => loadLibrary({ quiet: true }));
+  $("view-list-button").addEventListener("click", () => setLibraryView("list"));
+  $("view-cards-button").addEventListener("click", () => setLibraryView("cards"));
+  syncLibraryViewToggle();
+
+  $("new-lesson-button").addEventListener("click", openLessonForm);
+  $("lesson-cancel").addEventListener("click", closeLessonForm);
+  $("lesson-backdrop").addEventListener("click", closeLessonForm);
+  $("lesson-form").addEventListener("submit", submitLessonForm);
+  document.querySelectorAll("[data-option-group]").forEach((group) => {
+    group.querySelectorAll("button").forEach((button) => {
+      button.addEventListener("click", () => {
+        group.querySelectorAll("button").forEach((other) => {
+          const selected = other === button;
+          other.classList.toggle("selected", selected);
+          other.setAttribute("aria-pressed", String(selected));
+        });
+      });
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("lesson-view").hidden) closeLessonForm();
+  });
   $("series-refresh").addEventListener("click", () => loadEpisodes({ quiet: true }));
   $("series-back").addEventListener("click", () => {
     state.currentSeries = null;

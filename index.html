@@ -48,7 +48,7 @@
       </button>
       <p class="signin-note">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9V6z"/></svg>
-        Read-only access to your OneDrive. Your audio never leaves your account.
+        Reads your lessons from OneDrive and writes lesson requests. Your audio never leaves your account.
       </p>
     </div>
   </section>
@@ -68,8 +68,28 @@
       </div>
     </header>
     <main class="scroll-area" id="library-scroll">
+      <div class="library-toolbar">
+        <button id="new-lesson-button" class="new-lesson-button" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
+          New lesson
+        </button>
+        <div class="view-toggle" role="group" aria-label="Library layout">
+          <button id="view-list-button" type="button" aria-pressed="true" aria-label="List view">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2v2H3zm4 0h14v2H7zM3 11h2v2H3zm4 0h14v2H7zM3 17h2v2H3zm4 0h14v2H7z"/></svg>
+            <span>List</span>
+          </button>
+          <button id="view-cards-button" type="button" aria-pressed="false" aria-label="Cards view">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg>
+            <span>Cards</span>
+          </button>
+        </div>
+      </div>
+      <section id="requests-section" hidden aria-label="Requested lessons">
+        <h2 class="requests-heading">Requested lessons</h2>
+        <div id="requests-list"></div>
+      </section>
       <div id="library-status" class="status-area"></div>
-      <div id="series-list" class="series-grid"></div>
+      <div id="series-list" class="series-list"></div>
       <footer id="storage-footer" class="storage-footer" hidden></footer>
     </main>
   </section>
@@ -192,6 +212,52 @@
       <img id="infographic-img" alt="">
     </div>
     <p class="infographic-hint">Double-tap to zoom · audio keeps playing</p>
+  </section>
+
+  <!-- ── New lesson request ─────────────────────────────────────────── -->
+  <section id="lesson-view" hidden aria-label="Request a new lesson">
+    <div class="lesson-backdrop" id="lesson-backdrop"></div>
+    <form id="lesson-form" class="lesson-sheet">
+      <div class="lesson-grabber" aria-hidden="true"></div>
+      <p class="lesson-kicker">Deep-dive podcast</p>
+      <h2>New lesson</h2>
+      <p class="lesson-sub">
+        Name a topic and it will be researched, recorded as chapters with
+        infographics, and added to your library.
+      </p>
+
+      <label class="lesson-label" for="lesson-topic">Topic</label>
+      <input id="lesson-topic" class="lesson-input" type="text"
+             placeholder="e.g. Kubernetes in production"
+             autocomplete="off" enterkeyhint="done" required>
+
+      <span class="lesson-label" id="lesson-chapters-label">Chapters</span>
+      <div class="option-row" role="group" aria-labelledby="lesson-chapters-label"
+           data-option-group="chapters">
+        <button type="button" data-value="3" aria-pressed="false">3</button>
+        <button type="button" data-value="5" aria-pressed="true" class="selected">5</button>
+        <button type="button" data-value="7" aria-pressed="false">7</button>
+      </div>
+
+      <span class="lesson-label" id="lesson-length-label">Episode length</span>
+      <div class="option-row" role="group" aria-labelledby="lesson-length-label"
+           data-option-group="length">
+        <button type="button" data-value="default" aria-pressed="true" class="selected">Default</button>
+        <button type="button" data-value="shorter" aria-pressed="false">Shorter</button>
+      </div>
+
+      <span class="lesson-label" id="lesson-language-label">Language</span>
+      <div class="option-row" role="group" aria-labelledby="lesson-language-label"
+           data-option-group="language">
+        <button type="button" data-value="English" aria-pressed="true" class="selected">English</button>
+        <button type="button" data-value="Portuguese" aria-pressed="false">Portuguese</button>
+      </div>
+
+      <button id="lesson-submit" class="lesson-submit" type="submit">
+        Request lesson
+      </button>
+      <button id="lesson-cancel" class="lesson-cancel" type="button">Cancel</button>
+    </form>
   </section>
 
   <div id="toast" role="status" aria-live="polite" hidden></div>

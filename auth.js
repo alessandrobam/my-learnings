@@ -10,8 +10,8 @@
 //                       with the refresh token when needed
 //   signOut()         → clears local tokens and ends the Microsoft session
 //
-// Tokens live in localStorage. This is a personal, single-user app with
-// read-only OneDrive scope; see README.md for the security notes.
+// Tokens live in localStorage. This is a personal, single-user app; the
+// Files.ReadWrite scope reads lessons and writes lesson-request files.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { CONFIG } from "./config.js";
