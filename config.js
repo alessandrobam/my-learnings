@@ -17,7 +17,7 @@ export const CONFIG = {
 
   // OneDrive folder whose subfolders are the podcast series.
   // Each subfolder = one topic/series, each audio file inside = one episode.
-  rootFolderPath: "Skills/My Learnings",
+  rootFolderPath: "Alessandro BAM - One Drive/Skills/My Learnings",
 
   // Audio file extensions treated as episodes.
   audioExtensions: [".m4a", ".mp3", ".wav", ".ogg", ".aac"],

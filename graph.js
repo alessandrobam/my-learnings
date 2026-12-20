@@ -63,15 +63,33 @@ const naturalCompare = (a, b) =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 // Series = subfolders of CONFIG.rootFolderPath, sorted by name.
+// If the configured path 404s (folder moved/renamed), fall back to searching
+// the drive for a folder with the same final name segment.
 export async function listSeries() {
+  const select =
+    `?$select=id,name,folder,createdDateTime,lastModifiedDateTime&$top=200`;
   const encodedPath = CONFIG.rootFolderPath
     .split("/")
     .map(encodeURIComponent)
     .join("/");
-  const items = await graphList(
-    `/me/drive/root:/${encodedPath}:/children` +
-      `?$select=id,name,folder,createdDateTime,lastModifiedDateTime&$top=200`
-  );
+  let items;
+  try {
+    items = await graphList(`/me/drive/root:/${encodedPath}:/children${select}`);
+  } catch (error) {
+    if (!String(error?.message || "").includes("(404)")) throw error;
+    const folderName = CONFIG.rootFolderPath.split("/").filter(Boolean).pop();
+    const matches = await graphList(
+      `/me/drive/root/search(q='${encodeURIComponent(folderName)}')` +
+        `?$select=id,name,folder,parentReference&$top=50`
+    );
+    const folder = matches.find(
+      (item) => item.folder && item.name === folderName
+    );
+    if (!folder) throw error;
+    items = await graphList(
+      `/me/drive/items/${encodeURIComponent(folder.id)}/children${select}`
+    );
+  }
   return items
     .filter((item) => item.folder)
     .map((item) => ({
