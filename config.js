@@ -6,7 +6,7 @@
 
 export const CONFIG = {
   // Application (client) ID from your Azure app registration.
-  clientId: "REPLACE_WITH_AZURE_CLIENT_ID",
+  clientId: "17fa9b97-7341-49fe-be5c-50a8d1a1afbd",
 
   // Personal Microsoft accounts only (hotmail.com / outlook.com / live.com).
   authority: "https://login.microsoftonline.com/consumers",
