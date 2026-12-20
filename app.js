@@ -88,7 +88,7 @@ function formatBytes(bytes) {
 }
 
 // ── Series artwork (generative, CSS-drawn) ───────────────────────────────────
-// Each series gets a stable duotone palette, a pattern and a serif monogram,
+// Each series gets a stable duotone palette, a pattern and a sans monogram,
 // all derived from a hash of its name. Purely visual: styles.css draws it.
 
 function hashName(name) {
@@ -364,6 +364,7 @@ async function loadLibrary({ quiet = false } = {}) {
           message: `No folders found in OneDrive under “${CONFIG.rootFolderPath}”. Add a topic folder there and it will appear here.`,
         });
     renderSeries();
+    renderContinue();
     renderStorageFooter();
     // Pending lesson requests ride along; never block the library on them.
     refreshLessonRequests();
@@ -430,11 +431,12 @@ function seriesRowHtml(series) {
           <span class="series-meta">${meta}</span>
           ${ratio > 0 ? `<span class="series-progress"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>` : ""}
         </span>
-        <svg class="series-row-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"/></svg>
+        <svg class="series-row-chevron" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"/></svg>
       </button>`;
 }
 
 function renderSeries() {
+  $("courses-heading").hidden = state.series.length === 0;
   const list = $("series-list");
   const cards = state.libraryView === "cards";
   list.className = cards ? "series-grid" : "series-list";
@@ -1006,6 +1008,7 @@ function syncPlayerUi() {
   updatePlayButtons();
   updateSeekUi();
   updateMediaSession();
+  renderContinue();
 }
 
 function updatePlayButtons() {
@@ -1226,11 +1229,13 @@ audio.addEventListener("loadedmetadata", () => {
 
 audio.addEventListener("play", () => {
   updatePlayButtons();
+  renderContinue();
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
 });
 audio.addEventListener("pause", () => {
   updatePlayButtons();
   persistCurrentProgress(true);
+  renderContinue();
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
 });
 audio.addEventListener("timeupdate", () => {
@@ -1295,6 +1300,91 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => persistCurrentProgress(true));
 
+
+// ── Continue listening strip (library home) ──────────────────────────────────
+// One-tap resume for the last-played episode, above the course list. Play
+// resumes in place (mini player takes over); tapping the strip body opens
+// the full player if it's the loaded episode, else the series page.
+
+function lastPlayed() {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_PLAYED_KEY));
+    return last?.episodeId ? last : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderContinue() {
+  const section = $("continue-section");
+  if (!section) return;
+  const last = lastPlayed();
+  section.hidden = !last;
+  if (!last) return;
+
+  const isCurrent = currentEpisode()?.id === last.episodeId;
+  const progress = getProgress(last.episodeId);
+  let ratio = 0;
+  let timeLeft = "";
+  if (isCurrent && Number.isFinite(audio.duration) && audio.duration > 0) {
+    ratio = Math.min(audio.currentTime / audio.duration, 1);
+    const remaining = Math.max(audio.duration - audio.currentTime, 0);
+    if (remaining > 30) timeLeft = `${Math.ceil(remaining / 60)} min left`;
+  } else if (progress?.duration) {
+    ratio = Math.min((progress.position || 0) / progress.duration, 1);
+    const remaining = Math.max(progress.duration - (progress.position || 0), 0);
+    if (!progress.played && remaining > 30) {
+      timeLeft = `${Math.ceil(remaining / 60)} min left`;
+    }
+  }
+  const seriesTitle = last.seriesName ? seriesDisplay(last.seriesName).title : "";
+  const sub = [seriesTitle, timeLeft].filter(Boolean).join(" · ");
+  const playing = isCurrent && !audio.paused;
+  const seriesName = last.seriesName || "My Learnings";
+
+  const card = $("continue-card");
+  card.innerHTML = `
+    <div class="continue-card" id="continue-strip" role="button" tabindex="0"
+         aria-label="Continue ${escapeHtml(last.episodeTitle || "last episode")}"
+         style="--series-a:${seriesPalette(seriesName).a};--series-b:${seriesPalette(seriesName).b};--series-c:${seriesPalette(seriesName).c}">
+      <span class="continue-art" aria-hidden="true">
+        ${artworkHtml(seriesName, { title: false })}${miniArtworkHtml(seriesName)}
+      </span>
+      <span class="continue-main">
+        <span class="continue-title">${escapeHtml(last.episodeTitle || "Last played")}</span>
+        ${sub ? `<span class="continue-sub">${escapeHtml(sub)}</span>` : ""}
+        ${ratio > 0 ? `<span class="continue-progress"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>` : ""}
+      </span>
+      <button class="continue-play" id="continue-play" type="button"
+              aria-label="${playing ? "Pause" : "Resume"} ${escapeHtml(last.episodeTitle || "episode")}">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="${playing ? PAUSE_PATH : PLAY_PATH}"/></svg>
+      </button>
+    </div>`;
+
+  $("continue-play").addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (currentEpisode()?.id === last.episodeId && audio.src) togglePlay();
+    else resumeLastPlayed({ openPlayerAfter: false });
+  });
+  const openStrip = () => {
+    if (currentEpisode()?.id === last.episodeId) {
+      openPlayer();
+      return;
+    }
+    const series = state.series.find((item) => item.id === last.seriesId);
+    if (series) openSeries(series);
+    else resumeLastPlayed();
+  };
+  $("continue-strip").addEventListener("click", openStrip);
+  $("continue-strip").addEventListener("keydown", (event) => {
+    if (event.target.closest("#continue-play")) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openStrip();
+    }
+  });
+}
+
 // ── Restore last-played into the mini player ─────────────────────────────────
 
 function restoreLastPlayed() {
@@ -1316,7 +1406,7 @@ function restoreLastPlayed() {
   } catch { /* ignore */ }
 }
 
-async function resumeLastPlayed() {
+async function resumeLastPlayed({ openPlayerAfter = true } = {}) {
   try {
     const last = JSON.parse(localStorage.getItem(LAST_PLAYED_KEY));
     if (!last?.seriesId) return;
@@ -1329,7 +1419,8 @@ async function resumeLastPlayed() {
       episodes,
       index
     );
-    openPlayer();
+    if (openPlayerAfter) openPlayer();
+    renderContinue();
   } catch (error) {
     if (error instanceof AuthRequiredError) return showSignIn();
     toast(`Couldn't resume: ${error.message}`);
@@ -1590,6 +1681,7 @@ async function init() {
 
   showView("library");
   restoreLastPlayed();
+  renderContinue();
   await loadLibrary();
 }
 
