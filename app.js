@@ -45,6 +45,10 @@ const state = {
   objectUrl: null,
   playingFromCache: false,
   lastProgressSave: 0,
+  infographicOpen: false,
+  infographicZoomed: false,
+  infographicRetried: false,
+  infographicEpisodeId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -674,6 +678,7 @@ function syncPlayerUi() {
     state.queue.index >= state.queue.episodes.length - 1;
   setSpeed(state.speed);
   updatePlayerDownloadButton();
+  updateInfographicUi();
   updatePlayButtons();
   updateSeekUi();
   updateMediaSession();
@@ -735,6 +740,93 @@ function openPlayer() {
 }
 function closePlayer() {
   $("player-view").hidden = true;
+}
+
+// ── Infographic viewer ───────────────────────────────────────────────────────
+// Overlay only: opening/closing never touches the audio element, so playback
+// continues underneath while the chapter infographic is on screen.
+
+function updateInfographicUi() {
+  const episode = currentEpisode();
+  const hasImage = Boolean(episode?.imageUrl);
+  $("btn-infographic").hidden = !hasImage;
+  $("artwork-hint").hidden = !hasImage;
+  $("player-artwork").classList.toggle("has-infographic", hasImage);
+
+  if (!state.infographicOpen) return;
+  // Episode changed under the open viewer (auto-advance / prev / next):
+  // swap to the new chapter's infographic, or close if it has none.
+  if (!hasImage) {
+    closeInfographic();
+  } else if (episode.id !== state.infographicEpisodeId) {
+    showInfographicFor(episode);
+  }
+}
+
+function showInfographicFor(episode) {
+  state.infographicEpisodeId = episode.id;
+  state.infographicRetried = false;
+  setInfographicZoom(false);
+  const scroll = $("infographic-scroll");
+  scroll.scrollTop = 0;
+  scroll.scrollLeft = 0;
+  $("infographic-title").textContent = episode.title;
+  const img = $("infographic-img");
+  img.alt = `${episode.title} infographic`;
+  img.src = episode.imageUrl || "";
+}
+
+async function openInfographic() {
+  const episode = currentEpisode();
+  if (!episode?.imageUrl && !episode?.imageId) return;
+  if (!episode.imageUrl) {
+    try {
+      episode.imageUrl = await getFreshDownloadUrl(episode.imageId);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) return showSignIn();
+    }
+    if (!episode.imageUrl) {
+      toast("Couldn't load this chapter's infographic from OneDrive.");
+      return;
+    }
+    updateInfographicUi();
+  }
+  state.infographicOpen = true;
+  $("infographic-view").hidden = false;
+  showInfographicFor(episode);
+}
+
+function closeInfographic() {
+  state.infographicOpen = false;
+  state.infographicEpisodeId = null;
+  setInfographicZoom(false);
+  $("infographic-view").hidden = true;
+}
+
+function setInfographicZoom(zoomed, clientX = null, clientY = null) {
+  const scroll = $("infographic-scroll");
+  const img = $("infographic-img");
+  // Keep the tapped point roughly in place across the zoom toggle.
+  let ratioX = 0.5;
+  let ratioY = 0;
+  if (clientX != null && img.clientWidth > 0) {
+    const rect = img.getBoundingClientRect();
+    ratioX = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
+    ratioY = Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1);
+  }
+  state.infographicZoomed = zoomed;
+  img.classList.toggle("zoomed", zoomed);
+  if (clientX != null) {
+    requestAnimationFrame(() => {
+      const rect = img.getBoundingClientRect();
+      scroll.scrollLeft += rect.left + ratioX * rect.width - clientX;
+      scroll.scrollTop += rect.top + ratioY * rect.height - clientY;
+    });
+  }
+}
+
+function toggleInfographicZoom(clientX, clientY) {
+  setInfographicZoom(!state.infographicZoomed, clientX, clientY);
 }
 
 // ── Media Session (lock screen / Control Center) ─────────────────────────────
@@ -986,6 +1078,86 @@ function wireControls() {
     } else {
       downloadEpisode(episode);
     }
+  });
+
+  // Infographic: button and artwork both open the overlay; audio keeps
+  // playing underneath. Close via button, backdrop tap, or Escape.
+  $("btn-infographic").addEventListener("click", openInfographic);
+  $("player-artwork").addEventListener("click", openInfographic);
+  $("player-artwork").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openInfographic();
+    }
+  });
+  $("infographic-close").addEventListener("click", closeInfographic);
+  $("infographic-view").addEventListener("click", (event) => {
+    if (event.target === $("infographic-view") ||
+        event.target === $("infographic-scroll")) {
+      closeInfographic();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.infographicOpen) closeInfographic();
+  });
+
+  const infographicImg = $("infographic-img");
+  // Expired downloadUrl: fetch a fresh one for the image and retry once.
+  infographicImg.addEventListener("error", async () => {
+    const episode = currentEpisode();
+    if (!state.infographicOpen || !episode?.imageId) return;
+    if (episode.id !== state.infographicEpisodeId) return;
+    if (state.infographicRetried) {
+      toast("Couldn't load this chapter's infographic.");
+      return;
+    }
+    state.infographicRetried = true;
+    try {
+      const freshUrl = await getFreshDownloadUrl(episode.imageId);
+      if (!freshUrl) throw new Error("No download URL returned");
+      episode.imageUrl = freshUrl;
+      infographicImg.src = freshUrl;
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        closeInfographic();
+        return showSignIn();
+      }
+      toast("Couldn't load this chapter's infographic.");
+    }
+  });
+  // Double-tap / double-click toggles fit-to-width ⇄ 200% zoom.
+  let lastTapAt = 0;
+  let lastTouchToggleAt = 0;
+  let touchStart = null;
+  infographicImg.addEventListener("touchstart", (event) => {
+    const touch = event.touches[0];
+    touchStart = { x: touch.clientX, y: touch.clientY, at: Date.now() };
+  }, { passive: true });
+  infographicImg.addEventListener("touchend", (event) => {
+    const touch = event.changedTouches[0];
+    const now = Date.now();
+    // Only count genuine taps, not scroll flicks.
+    const isTap = touchStart &&
+      now - touchStart.at < 250 &&
+      Math.hypot(touch.clientX - touchStart.x, touch.clientY - touchStart.y) < 10;
+    touchStart = null;
+    if (!isTap) {
+      lastTapAt = 0;
+      return;
+    }
+    if (now - lastTapAt < 350) {
+      event.preventDefault();
+      lastTapAt = 0;
+      lastTouchToggleAt = now;
+      toggleInfographicZoom(touch.clientX, touch.clientY);
+    } else {
+      lastTapAt = now;
+    }
+  }, { passive: false });
+  infographicImg.addEventListener("dblclick", (event) => {
+    // A touch double-tap may also synthesize dblclick; don't toggle twice.
+    if (Date.now() - lastTouchToggleAt < 600) return;
+    toggleInfographicZoom(event.clientX, event.clientY);
   });
 
   const seek = $("seek-bar");

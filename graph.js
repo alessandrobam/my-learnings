@@ -131,22 +131,46 @@ function isAudioFile(name) {
   return CONFIG.audioExtensions.some((ext) => lower.endsWith(ext));
 }
 
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
+
+function isImageFile(name) {
+  const lower = name.toLowerCase();
+  return IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+const baseName = (name) => name.replace(/\.[^.]+$/, "");
+
 // Episodes = audio files in a series folder, natural filename sort so
-// "Chapter 2" comes before "Chapter 10".
+// "Chapter 2" comes before "Chapter 10". An image file with the identical
+// base name (e.g. "Chapter 1 - Foundations.png" next to the .m4a) is the
+// episode's infographic and rides along as imageUrl/imageId.
 export async function listEpisodes(folderId) {
   const items = await graphList(
     `/me/drive/items/${encodeURIComponent(folderId)}/children?$top=200`
   );
+  const imagesByBaseName = new Map();
+  for (const item of items) {
+    if (item.file && isImageFile(item.name)) {
+      const key = baseName(item.name);
+      if (!imagesByBaseName.has(key)) imagesByBaseName.set(key, item);
+    }
+  }
   return items
     .filter((item) => item.file && isAudioFile(item.name))
-    .map((item) => ({
-      id: item.id,
-      name: item.name,
-      title: item.name.replace(/\.[^.]+$/, ""),
-      size: item.size ?? null,
-      durationMs: item.audio?.duration ?? null,
-      downloadUrl: item["@microsoft.graph.downloadUrl"] || null,
-    }))
+    .map((item) => {
+      const title = baseName(item.name);
+      const image = imagesByBaseName.get(title) || null;
+      return {
+        id: item.id,
+        name: item.name,
+        title,
+        size: item.size ?? null,
+        durationMs: item.audio?.duration ?? null,
+        downloadUrl: item["@microsoft.graph.downloadUrl"] || null,
+        imageUrl: image?.["@microsoft.graph.downloadUrl"] || null,
+        imageId: image?.id || null,
+      };
+    })
     .sort((a, b) => naturalCompare(a.name, b.name));
 }
 

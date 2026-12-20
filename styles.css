@@ -556,10 +556,34 @@ h1, h2, p { margin: 0; }
 }
 .header-spacer { width: 40px; }
 
-.player-artwork {
+.player-artwork-wrap {
+  position: relative;
   width: min(78vw, 340px);
   margin-top: 3.5vh;
 }
+.player-artwork {
+  width: 100%;
+}
+.player-artwork.has-infographic { cursor: pointer; }
+.player-artwork.has-infographic:active .artwork { transform: scale(0.985); }
+.artwork-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(10, 10, 18, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.artwork-hint svg { width: 16px; height: 16px; fill: currentColor; }
 .player-artwork .artwork {
   box-shadow: 0 30px 70px rgba(0, 0, 0, 0.65);
 }
@@ -700,6 +724,63 @@ h1, h2, p { margin: 0; }
 }
 .pill-button:active { background: rgba(255, 255, 255, 0.18); }
 .pill-button.downloaded { color: var(--success); }
+.pill-button.infographic-button { color: var(--accent); }
+
+/* ── Infographic viewer ────────────────────────────────────────────────── */
+
+#infographic-view {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(5, 5, 10, 0.98);
+  display: flex;
+  flex-direction: column;
+  animation: toast-in 0.2s ease;
+}
+
+.infographic-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(var(--safe-top) + 8px) 12px 8px 20px;
+}
+.infographic-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.infographic-header .icon-button {
+  width: 46px;
+  height: 46px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+}
+.infographic-header .icon-button svg { width: 26px; height: 26px; }
+
+#infographic-scroll {
+  flex: 1;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+#infographic-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: none;
+}
+#infographic-img.zoomed { width: 200%; }
+
+.infographic-hint {
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  padding: 10px 20px calc(var(--safe-bottom) + 14px);
+}
 
 /* ── Toast ─────────────────────────────────────────────────────────────── */
 
