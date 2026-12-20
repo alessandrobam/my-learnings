@@ -135,8 +135,7 @@ function isAudioFile(name) {
 // "Chapter 2" comes before "Chapter 10".
 export async function listEpisodes(folderId) {
   const items = await graphList(
-    `/me/drive/items/${encodeURIComponent(folderId)}/children` +
-      `?$select=id,name,size,file,audio,@microsoft.graph.downloadUrl&$top=200`
+    `/me/drive/items/${encodeURIComponent(folderId)}/children?$top=200`
   );
   return items
     .filter((item) => item.file && isAudioFile(item.name))

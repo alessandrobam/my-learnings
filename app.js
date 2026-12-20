@@ -576,6 +576,18 @@ async function loadCurrentEpisode({ autoplay = true, seekTo = null } = {}) {
   state.playingFromCache = Boolean(cachedUrl);
   if (cachedUrl) state.objectUrl = cachedUrl;
 
+  if (!cachedUrl && !episode.downloadUrl) {
+    try {
+      episode.downloadUrl = await getFreshDownloadUrl(episode.id);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) return showSignIn();
+    }
+  }
+  if (!cachedUrl && !episode.downloadUrl) {
+    toast("Couldn't get a playback link for this episode from OneDrive.");
+    return;
+  }
+
   audio.src = cachedUrl || episode.downloadUrl || "";
   audio.playbackRate = state.speed;
 
@@ -595,17 +607,23 @@ async function loadCurrentEpisode({ autoplay = true, seekTo = null } = {}) {
   if (autoplay) {
     try {
       await audio.play();
-    } catch {
-      // Autoplay restrictions or a stale URL: the error handler / user tap
-      // will recover. Keep the mini player visible either way.
+    } catch (error) {
+      // Surface the real reason instead of failing silently.
+      toast(`Playback blocked: ${error?.name || "error"}${error?.message ? ` — ${error.message}` : ""}`);
     }
   }
 }
 
 function togglePlay() {
-  if (!audio.src) return;
-  if (audio.paused) audio.play().catch(() => {});
-  else audio.pause();
+  if (!audio.src) {
+    if (currentEpisode()) loadCurrentEpisode({ autoplay: true });
+    return;
+  }
+  if (audio.paused) {
+    audio.play().catch((error) =>
+      toast(`Playback blocked: ${error?.name || "error"}${error?.message ? ` — ${error.message}` : ""}`)
+    );
+  } else audio.pause();
 }
 
 function skipBy(seconds) {
@@ -818,7 +836,8 @@ audio.addEventListener("error", async () => {
     return;
   }
   if (state.retriedFreshUrl) {
-    toast("Playback failed. Check your connection and try again.");
+    const code = audio.error?.code;
+    toast(`Playback failed${code ? ` (media error ${code})` : ""}. Check your connection and try again.`);
     return;
   }
   state.retriedFreshUrl = true;
