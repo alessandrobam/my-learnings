@@ -62,30 +62,54 @@ async function graphList(path) {
 const naturalCompare = (a, b) =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
-// Series = subfolders of CONFIG.rootFolderPath, sorted by name.
-// If the configured path 404s (folder moved/renamed), fall back to searching
-// the drive for a folder with the same final name segment.
+// Series = subfolders of the My Learnings root folder, sorted by name.
+// Resolution is deliberately forgiving: try the configured path and known
+// variants, then search the drive for a matching folder by name.
 export async function listSeries() {
   const select =
     `?$select=id,name,folder,createdDateTime,lastModifiedDateTime&$top=200`;
-  const encodedPath = CONFIG.rootFolderPath
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/");
-  let items;
-  try {
-    items = await graphList(`/me/drive/root:/${encodedPath}:/children${select}`);
-  } catch (error) {
-    if (!String(error?.message || "").includes("(404)")) throw error;
-    const folderName = CONFIG.rootFolderPath.split("/").filter(Boolean).pop();
+  const folderName = CONFIG.rootFolderPath.split("/").filter(Boolean).pop();
+  const candidates = [
+    ...new Set([
+      CONFIG.rootFolderPath,
+      "Alessandro BAM - One Drive/Skills/My Learnings",
+      "Skills/My Learnings",
+      "My Learnings",
+      "Documents/Skills/My Learnings",
+    ]),
+  ];
+  let items = null;
+  let lastError = null;
+  for (const path of candidates) {
+    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+    try {
+      items = await graphList(
+        `/me/drive/root:/${encodedPath}:/children${select}`
+      );
+      break;
+    } catch (error) {
+      lastError = error;
+      if (!String(error?.message || "").includes("(404)")) throw error;
+    }
+  }
+  if (!items) {
     const matches = await graphList(
       `/me/drive/root/search(q='${encodeURIComponent(folderName)}')` +
         `?$select=id,name,folder,parentReference&$top=50`
-    );
-    const folder = matches.find(
-      (item) => item.folder && item.name === folderName
-    );
-    if (!folder) throw error;
+    ).catch(() => []);
+    const folders = matches.filter((item) => item.folder);
+    const folder =
+      folders.find((item) => item.name === folderName) ||
+      folders.find((item) =>
+        item.name.toLowerCase().includes("learning")
+      );
+    if (!folder) {
+      throw new Error(
+        `Couldn't find a "${folderName}" folder in your OneDrive ` +
+          `(tried: ${candidates.join(" · ")}). ` +
+          `Check the folder name in OneDrive and tell Muse what it is.`
+      );
+    }
     items = await graphList(
       `/me/drive/items/${encodeURIComponent(folder.id)}/children${select}`
     );
