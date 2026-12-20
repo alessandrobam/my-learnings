@@ -184,10 +184,37 @@ function saveSeriesStats(series, episodes) {
     return p && !p.played && p.position > 5;
   }).length;
   const all = loadSeriesStats();
-  all[series.id] = { total: episodes.length, played, started };
+  const lastActivityAt = Math.max(
+    all[series.id]?.lastActivityAt || 0,
+    ...episodes.map((ep) => getProgress(ep.id)?.updatedAt || 0)
+  );
+  all[series.id] = { total: episodes.length, played, started, lastActivityAt };
   try {
     localStorage.setItem(SERIES_STATS_KEY, JSON.stringify(all));
   } catch { /* storage full: progress rail is optional */ }
+}
+
+function touchSeriesActivity(seriesId) {
+  if (!seriesId) return;
+  const all = loadSeriesStats();
+  all[seriesId] = { ...(all[seriesId] || {}), lastActivityAt: Date.now() };
+  try {
+    localStorage.setItem(SERIES_STATS_KEY, JSON.stringify(all));
+  } catch { /* ignore */ }
+}
+
+// Most recent first: last played wins, then newest course folder.
+function seriesActivityTime(series) {
+  const stats = loadSeriesStats()[series.id];
+  let lastPlayedAt = 0;
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_PLAYED_KEY));
+    if (last?.seriesId === series.id) {
+      lastPlayedAt = getProgress(last.episodeId)?.updatedAt || 0;
+    }
+  } catch { /* ignore */ }
+  const folderAt = Date.parse(series.modifiedAt || series.createdAt || "") || 0;
+  return Math.max(stats?.lastActivityAt || 0, lastPlayedAt, folderAt);
 }
 
 function lastPlayedSeriesId() {
@@ -440,7 +467,12 @@ function renderSeries() {
   const list = $("series-list");
   const cards = state.libraryView === "cards";
   list.className = cards ? "series-grid" : "series-list";
-  list.innerHTML = state.series
+  const sorted = [...state.series].sort(
+    (a, b) =>
+      seriesActivityTime(b) - seriesActivityTime(a) ||
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+  );
+  list.innerHTML = sorted
     .map((series) => (cards ? seriesCardHtml(series) : seriesRowHtml(series)))
     .join("");
   document.querySelectorAll("[data-series-id]").forEach((card) => {
@@ -882,6 +914,7 @@ async function loadCurrentEpisode({ autoplay = true, seekTo = null } = {}) {
   const episode = currentEpisode();
   const series = state.queue.series;
   if (!episode) return;
+  touchSeriesActivity(series?.id);
 
   persistCurrentProgress(true);
   state.retriedFreshUrl = false;
