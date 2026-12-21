@@ -28,6 +28,7 @@ const SPEED_KEY = "learnings.speed.v1";
 const LAST_PLAYED_KEY = "learnings.lastPlayed.v1";
 const SERIES_STATS_KEY = "learnings.seriesStats.v1";
 const LIBRARY_VIEW_KEY = "learnings.libraryView.v1";
+const ARCHIVED_KEY = "learnings.archivedSeries.v1";
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const PLAY_PATH = "M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z";
 const PAUSE_PATH = "M7 5h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm7 0h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z";
@@ -55,6 +56,7 @@ const state = {
   infographicEpisodeId: null,
   // Library layout: "list" (default) or "cards"; persisted per device.
   libraryView: localStorage.getItem(LIBRARY_VIEW_KEY) === "cards" ? "cards" : "list",
+  archivedOpen: false,
   lessonSubmitting: false,
 };
 
@@ -226,12 +228,60 @@ function lastPlayedSeriesId() {
 }
 
 let toastTimer = null;
-function toast(message, ms = 4200) {
+// toast(message, ms, { label, onAction }) — optional action button (e.g. Undo).
+function toast(message, ms = 4200, action = null) {
   const el = $("toast");
-  el.textContent = message;
+  el.innerHTML = "";
+  const text = document.createElement("span");
+  text.textContent = message;
+  el.append(text);
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toast-action";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      clearTimeout(toastTimer);
+      el.hidden = true;
+      action.onAction();
+    });
+    el.append(button);
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (el.hidden = true), ms);
+}
+
+// ── Archived courses (swipe left in the library) ────────────────────────────
+// { [seriesId]: { name, archivedAt } } — progress/stats are untouched.
+
+function loadArchived() {
+  try {
+    return JSON.parse(localStorage.getItem(ARCHIVED_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function isArchived(seriesId) {
+  return Boolean(loadArchived()[seriesId]);
+}
+
+function setArchived(series, archived) {
+  const all = loadArchived();
+  if (archived) all[series.id] = { name: series.name, archivedAt: Date.now() };
+  else delete all[series.id];
+  try {
+    localStorage.setItem(ARCHIVED_KEY, JSON.stringify(all));
+  } catch { /* storage full: archive just won't persist */ }
+  renderSeries();
+  renderContinue();
+  const { title } = seriesDisplay(series.name);
+  toast(
+    archived ? `Archived “${title}”.` : `Unarchived “${title}”.`,
+    5000,
+    { label: "Undo", onAction: () => setArchived(series, !archived) }
+  );
 }
 
 // ── Progress persistence ─────────────────────────────────────────────────────
@@ -462,25 +512,140 @@ function seriesRowHtml(series) {
       </button>`;
 }
 
+const ARCHIVE_ICON_PATH =
+  "M20.54 5.23 15 11H9l-5.54-5.77A1 1 0 0 0 3 6v2h18V6a1 1 0 0 0-.46-.77zM3 10v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9H3zm13 5H8v-2h8v2z";
+const UNARCHIVE_ICON_PATH =
+  "M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 14-5-5 1.41-1.41L12 14.17l4.59-4.58L18 11l-6 6z";
+
+// Wrap a row/card so a left swipe reveals the Archive/Unarchive action.
+function swipeWrapHtml(innerHtml, series, archived) {
+  const label = archived ? "Unarchive" : "Archive";
+  return `
+    <div class="swipe-wrap" data-swipe-id="${escapeHtml(series.id)}" data-archived="${archived}">
+      <div class="swipe-action" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="${archived ? UNARCHIVE_ICON_PATH : ARCHIVE_ICON_PATH}"/></svg>
+        <span>${label}</span>
+      </div>
+      ${innerHtml}
+    </div>`;
+}
+
+const SWIPE_THRESHOLD = 70;
+let lastSwipeAt = 0;
+
+// Pointer-based left swipe: only captures once horizontal intent is clear
+// (touch-action: pan-y keeps vertical scrolling native), snaps back below
+// the threshold, animates out and archives/unarchives past it.
+function attachSwipe(wrap) {
+  const surface = wrap.querySelector(".series-row, .series-card");
+  if (!surface) return;
+  let startX = 0, startY = 0, dx = 0, tracking = false, swiping = false;
+
+  surface.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    startX = event.clientX;
+    startY = event.clientY;
+    dx = 0;
+    tracking = true;
+    swiping = false;
+  });
+
+  surface.addEventListener("pointermove", (event) => {
+    if (!tracking) return;
+    const moveX = event.clientX - startX;
+    const moveY = event.clientY - startY;
+    if (!swiping) {
+      if (Math.abs(moveY) > 12 && Math.abs(moveY) >= Math.abs(moveX)) {
+        tracking = false; // vertical scroll wins
+        return;
+      }
+      if (moveX > -12 || Math.abs(moveX) < Math.abs(moveY) * 1.4) return;
+      swiping = true;
+      wrap.classList.add("swiping");
+      try { surface.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+    }
+    dx = Math.max(-170, Math.min(0, moveX));
+    surface.style.transform = `translateX(${dx}px)`;
+    wrap.classList.toggle("swipe-armed", dx <= -SWIPE_THRESHOLD);
+  });
+
+  const finish = () => {
+    if (!tracking && !swiping) return;
+    tracking = false;
+    if (!swiping) return;
+    swiping = false;
+    lastSwipeAt = Date.now(); // suppress the click that follows a swipe
+    wrap.classList.remove("swiping", "swipe-armed");
+    const series = state.series.find((s) => s.id === wrap.dataset.swipeId);
+    if (dx <= -SWIPE_THRESHOLD && series) {
+      // Animate out, then commit (renderSeries rebuilds the list).
+      wrap.style.height = `${wrap.offsetHeight}px`;
+      requestAnimationFrame(() => {
+        surface.style.transition = "transform 0.22s var(--ease-out), opacity 0.22s ease";
+        surface.style.transform = "translateX(-110%)";
+        surface.style.opacity = "0";
+        wrap.style.transition = "height 0.26s var(--ease-out) 0.08s, opacity 0.2s ease";
+        wrap.style.height = "0px";
+        wrap.style.opacity = "0";
+      });
+      setTimeout(() => setArchived(series, wrap.dataset.archived !== "true"), 320);
+    } else {
+      surface.style.transition = "transform 0.28s var(--ease-spring)";
+      surface.style.transform = "";
+      setTimeout(() => (surface.style.transition = ""), 300);
+    }
+    dx = 0;
+  };
+  surface.addEventListener("pointerup", finish);
+  surface.addEventListener("pointercancel", finish);
+}
+
 function renderSeries() {
-  $("courses-heading").hidden = state.series.length === 0;
+  const archivedMap = loadArchived();
+  const visible = state.series.filter((s) => !archivedMap[s.id]);
+  const archived = state.series.filter((s) => archivedMap[s.id]);
+  $("courses-heading").hidden = visible.length === 0;
   const list = $("series-list");
   const cards = state.libraryView === "cards";
   list.className = cards ? "series-grid" : "series-list";
-  const sorted = [...state.series].sort(
-    (a, b) =>
-      seriesActivityTime(b) - seriesActivityTime(a) ||
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
-  );
-  list.innerHTML = sorted
-    .map((series) => (cards ? seriesCardHtml(series) : seriesRowHtml(series)))
-    .join("");
+  const byActivity = (a, b) =>
+    seriesActivityTime(b) - seriesActivityTime(a) ||
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  const sorted = [...visible].sort(byActivity);
+  list.innerHTML = sorted.length
+    ? sorted
+        .map((series) =>
+          swipeWrapHtml(cards ? seriesCardHtml(series) : seriesRowHtml(series), series, false)
+        )
+        .join("")
+    : state.series.length
+      ? `<p class="archived-hint">All courses are archived. Open Archived below to bring one back.</p>`
+      : "";
+
+  // Archived section: only when something is archived; collapsed by default.
+  const section = $("archived-section");
+  section.hidden = archived.length === 0;
+  if (archived.length) {
+    $("archived-toggle-label").textContent = `Archived (${archived.length})`;
+    $("archived-toggle").setAttribute("aria-expanded", String(state.archivedOpen));
+    section.classList.toggle("open", state.archivedOpen);
+    const archivedList = $("archived-list");
+    archivedList.hidden = !state.archivedOpen;
+    $("archived-hint").hidden = !state.archivedOpen;
+    archivedList.innerHTML = [...archived]
+      .sort((a, b) => (archivedMap[b.id]?.archivedAt || 0) - (archivedMap[a.id]?.archivedAt || 0))
+      .map((series) => swipeWrapHtml(seriesRowHtml(series), series, true))
+      .join("");
+  }
+
   document.querySelectorAll("[data-series-id]").forEach((card) => {
     card.addEventListener("click", () => {
+      if (Date.now() - lastSwipeAt < 350) return; // that was a swipe, not a tap
       const series = state.series.find((s) => s.id === card.dataset.seriesId);
       if (series) openSeries(series);
     });
   });
+  document.querySelectorAll(".swipe-wrap").forEach(attachSwipe);
 }
 
 function setLibraryView(view) {
@@ -743,12 +908,20 @@ function renderSeriesHero() {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLAY_PATH}"/></svg>
         ${escapeHtml(playLabel)}
       </button>
+      <button class="hero-archive" id="hero-archive" type="button">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${isArchived(series.id) ? UNARCHIVE_ICON_PATH : ARCHIVE_ICON_PATH}"/></svg>
+        ${isArchived(series.id) ? "Unarchive" : "Archive"}
+      </button>
     </div>`;
   $("hero-play")?.addEventListener("click", () => {
     if (!state.episodes.length) return;
     // Resume the first unfinished episode, else start from the top.
     const index = state.episodes.findIndex((ep) => !getProgress(ep.id)?.played);
     playFromQueue(series, state.episodes, index === -1 ? 0 : index);
+  });
+  $("hero-archive")?.addEventListener("click", () => {
+    setArchived(series, !isArchived(series.id));
+    renderSeriesHero();
   });
 }
 
@@ -1352,8 +1525,9 @@ function renderContinue() {
   const section = $("continue-section");
   if (!section) return;
   const last = lastPlayed();
-  section.hidden = !last;
-  if (!last) return;
+  // Archived courses stay out of Continue listening too.
+  section.hidden = !last || isArchived(last.seriesId);
+  if (!last || isArchived(last.seriesId)) return;
 
   const isCurrent = currentEpisode()?.id === last.episodeId;
   const progress = getProgress(last.episodeId);
@@ -1527,6 +1701,10 @@ function wireControls() {
   $("library-refresh").addEventListener("click", () => loadLibrary({ quiet: true }));
   $("view-list-button").addEventListener("click", () => setLibraryView("list"));
   $("view-cards-button").addEventListener("click", () => setLibraryView("cards"));
+  $("archived-toggle").addEventListener("click", () => {
+    state.archivedOpen = !state.archivedOpen;
+    renderSeries();
+  });
   syncLibraryViewToggle();
 
   $("new-lesson-button").addEventListener("click", openLessonForm);
