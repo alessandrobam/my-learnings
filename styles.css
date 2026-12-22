@@ -222,6 +222,11 @@ h1, h2, p { margin: 0; }
   border-radius: 999px;
 }
 .text-button:active { color: var(--text); background: rgba(255, 244, 228, 0.06); }
+@media (max-width: 420px) {
+  #library-view .header-actions { gap: 2px; }
+  #library-view .icon-button { width: 38px; height: 38px; }
+  #library-view .text-button { padding: 10px 6px; }
+}
 
 /* ── Sign-in ───────────────────────────────────────────────────────────── */
 
@@ -2001,10 +2006,104 @@ textarea.lesson-context {
   line-height: 1.45;
   margin: 0 2px 4px;
 }
-.saved-context .saved-context-label { margin-top: 10px; }
-.saved-context textarea { margin-bottom: 14px; }
-.saved-context textarea[hidden],
-.saved-context-label[hidden] { display: none; }
+.saved-context-preview {
+  margin: 10px 0;
+  padding: 12px 14px;
+  max-height: 168px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 244, 228, 0.05);
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.saved-context-preview.is-empty {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+.saved-context-edit {
+  margin: 0 0 14px;
+  padding: 8px 2px;
+  color: var(--accent);
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.saved-context-edit:active { opacity: 0.65; }
+
+/* ── Settings ───────────────────────────────────────────────────────────── */
+
+#settings-view {
+  z-index: 45;
+  animation-name: view-push;
+}
+#settings-view .app-header { align-items: center; }
+.settings-heading { flex: 1; min-width: 0; }
+.settings-heading h1 { font-size: 30px; }
+.settings-intro {
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 1.55;
+  margin: 18px 0 10px;
+}
+.settings-storage {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1.55;
+  margin-bottom: 18px;
+}
+.settings-storage code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.settings-card {
+  margin-bottom: 18px;
+  padding: 4px 16px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: rgba(255, 244, 228, 0.03);
+}
+.settings-label {
+  color: var(--text);
+  font-size: 13.5px;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  text-transform: none;
+}
+textarea.settings-input {
+  min-height: 148px;
+}
+textarea.settings-input:disabled { opacity: 0.55; }
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.settings-save-state {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.settings-save {
+  min-height: 44px;
+  padding: 0 24px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 10px 26px var(--accent-glow);
+  transition: transform 0.25s var(--ease-spring), opacity 0.2s ease;
+}
+.settings-save:active { transform: scale(0.96); }
+.settings-save:disabled {
+  opacity: 0.4;
+  box-shadow: none;
+}
 
 .lesson-mode-note {
   color: var(--text-secondary);

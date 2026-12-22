@@ -20,6 +20,9 @@ import {
   listLessonRequests,
   deleteLessonRequest,
   normalizeMode,
+  loadContextProfiles,
+  saveContextProfile,
+  cachedContextProfiles,
 } from "./graph.js";
 
 // ── Constants & state ────────────────────────────────────────────────────────
@@ -63,6 +66,15 @@ const state = {
   pendingLessonRequests: [],
   confirmingDeleteRequestKey: null,
   deletingRequestKey: null,
+  // Persistent context profiles (OneDrive-backed, cache-seeded so the
+  // lesson form and Settings render instantly; refreshed in background).
+  contextProfiles: cachedContextProfiles(),
+  contextProfilesLoaded: false,
+  contextProfilesLoading: false,
+  contextProfilesPromise: null,
+  contextProfilesError: "",
+  contextProfileSaving: { professional: false, personal: false },
+  settingsReturnToLesson: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -440,6 +452,7 @@ function showView(name) {
   $("signin-view").hidden = name !== "signin";
   $("library-view").hidden = name !== "library";
   $("series-view").hidden = name !== "series";
+  $("settings-view").hidden = name !== "settings";
 }
 
 function showSignIn(errorMessage) {
@@ -899,6 +912,9 @@ async function handleRequestAction(event) {
 
 function openLessonForm() {
   $("lesson-view").hidden = false;
+  renderSavedContextPreview();
+  // Refresh the saved-context preview from OneDrive in the background.
+  refreshContextProfiles();
   setTimeout(() => $("lesson-topic").focus(), 60);
 }
 
@@ -926,46 +942,313 @@ function selectLessonOption(group, value) {
 }
 
 // Persistent context profiles: professional feeds Engagement Brief,
-// personal feeds Skill Dive. Saved on-device so Ali doesn't rewrite the
-// same background for every request; included in each request JSON.
-const PROFILE_CONTEXT_KEYS = {
-  professional: "learnings.profileContext.professional",
-  personal: "learnings.profileContext.personal",
-};
-
+// personal feeds Skill Dive. Stored as text files in OneDrive
+// ("My Learnings Settings") and edited in Settings; localStorage is only
+// a last-known cache. Included in each request JSON as persistentContext.
 function profileContextTypeForMode(mode) {
   return mode === "skill-dive" ? "personal" : "professional";
 }
 
 function savedProfileContext(type) {
-  try {
-    return localStorage.getItem(PROFILE_CONTEXT_KEYS[type]) || "";
-  } catch {
-    return "";
+  return state.contextProfiles[type] || "";
+}
+
+const PROFILE_TYPES = ["professional", "personal"];
+
+// Load profiles from OneDrive (migrating any pre-OneDrive on-device text).
+// Deduped while in flight; never blocks the library — callers that need
+// the freshest copy (lesson submit) await the returned promise, and any
+// failure falls back to the cache already in state.
+function refreshContextProfiles({ force = false } = {}) {
+  if (state.contextProfilesPromise && !force) {
+    return state.contextProfilesPromise;
   }
-}
-
-function loadSavedProfileContexts() {
-  const professional = $("lesson-saved-professional");
-  const personal = $("lesson-saved-personal");
-  if (professional) professional.value = savedProfileContext("professional");
-  if (personal) personal.value = savedProfileContext("personal");
-}
-
-function bindSavedProfileContexts() {
-  loadSavedProfileContexts();
-  for (const [type, id] of [
-    ["professional", "lesson-saved-professional"],
-    ["personal", "lesson-saved-personal"],
-  ]) {
-    $(id)?.addEventListener("input", (event) => {
-      try {
-        localStorage.setItem(PROFILE_CONTEXT_KEYS[type], event.target.value);
-      } catch {
-        // Storage full/blocked: the text still rides along in this request.
+  if (state.contextProfilesPromise && force) {
+    // A load is already running; its result is as fresh as a new one.
+    return state.contextProfilesPromise;
+  }
+  state.contextProfilesLoading = true;
+  renderSavedContextPreview();
+  renderSettingsStatus();
+  const promise = (async () => {
+    try {
+      const result = await loadContextProfiles();
+      state.contextProfiles = {
+        professional: result.professional || "",
+        personal: result.personal || "",
+      };
+      state.contextProfilesLoaded = true;
+      const failures = Object.values(result.errors || {});
+      state.contextProfilesError = failures.length
+        ? "Couldn't reach OneDrive for your saved context — showing the last copy on this device."
+        : "";
+      if (result.migrated?.length) {
+        toast("Saved context moved to OneDrive › My Learnings Settings.");
       }
-    });
+      return state.contextProfiles;
+    } catch (error) {
+      // A failed load still settles on the cache; Settings can edit that.
+      if (!(error instanceof AuthRequiredError)) {
+        state.contextProfilesLoaded = true;
+      }
+      state.contextProfilesError =
+        error instanceof AuthRequiredError
+          ? "Sign in again to load your saved context."
+          : "Couldn't load your saved context from OneDrive — showing the last copy on this device.";
+      if (error instanceof AuthRequiredError) throw error;
+      return state.contextProfiles;
+    } finally {
+      state.contextProfilesLoading = false;
+      if (state.contextProfilesPromise === promise) {
+        state.contextProfilesPromise = null;
+      }
+      renderSavedContextPreview();
+      renderSettingsProfiles();
+      renderSettingsStatus();
+    }
+  })();
+  state.contextProfilesPromise = promise;
+  // Background callers don't await; keep an auth rejection from surfacing
+  // as an unhandled rejection. Awaiting callers still see it.
+  promise.catch(() => {});
+  return promise;
+}
+
+// Read-only preview in the lesson form: exactly what will be included.
+function renderSavedContextPreview() {
+  const preview = $("saved-context-preview");
+  if (!preview) return;
+  const mode = selectedLessonOption("mode") || "engagement-brief";
+  const type = profileContextTypeForMode(mode);
+  const summary = $("saved-context-summary");
+  if (summary) {
+    summary.textContent =
+      type === "personal"
+        ? "Saved personal context"
+        : "Saved professional context";
   }
+  const help = $("saved-context-help");
+  if (help) {
+    help.textContent =
+      type === "personal"
+        ? "Included in every Skill Dive request, so you don't rewrite it each time. Saved to OneDrive › My Learnings Settings."
+        : "Included in every Engagement Brief request, so you don't rewrite it each time. Saved to OneDrive › My Learnings Settings.";
+  }
+  const text = savedProfileContext(type).trim();
+  if (text) {
+    preview.textContent = text;
+    preview.classList.remove("is-empty");
+  } else {
+    preview.textContent = state.contextProfilesLoading
+      ? "Loading your saved context…"
+      : `No saved ${type} context yet — add it in Settings and it will ride along with every ${
+          type === "personal" ? "Skill Dive" : "Engagement Brief"
+        }.`;
+    preview.classList.add("is-empty");
+  }
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────────
+
+function settingsField(type) {
+  return $(`settings-${type}`);
+}
+
+function settingsProfileDirty(type) {
+  const field = settingsField(type);
+  return Boolean(field) && field.value !== savedProfileContext(type);
+}
+
+function renderSettingsStatus() {
+  const status = $("settings-status");
+  if (!status || $("settings-view").hidden) return;
+  // Until the first OneDrive load settles, lock editing so a save can't
+  // overwrite a profile this device hasn't seen yet.
+  const locked =
+    state.contextProfilesLoading && !state.contextProfilesLoaded;
+  for (const type of PROFILE_TYPES) {
+    const field = settingsField(type);
+    if (field) field.disabled = locked;
+    if (locked) {
+      const button = $(`settings-${type}-save`);
+      if (button) button.disabled = true;
+    }
+  }
+  if (state.contextProfilesLoading && !state.contextProfilesLoaded) {
+    status.innerHTML = statusHtml({
+      loading: true,
+      message: "Loading your saved context from OneDrive…",
+    });
+  } else if (state.contextProfilesError) {
+    status.innerHTML = statusHtml({
+      title: "Saved context",
+      message: state.contextProfilesError,
+      retryId: "settings-retry",
+    });
+    $("settings-retry")?.addEventListener("click", () =>
+      refreshContextProfiles({ force: true }).catch(() => showSignIn())
+    );
+  } else {
+    status.innerHTML = "";
+  }
+}
+
+// Fill the Settings textareas from state, preserving unsaved edits.
+function renderSettingsProfiles() {
+  if ($("settings-view").hidden) return;
+  for (const type of PROFILE_TYPES) {
+    const field = settingsField(type);
+    if (!field) continue;
+    if (!settingsProfileDirty(type) || !state.contextProfilesLoaded) {
+      field.value = savedProfileContext(type);
+    }
+    updateSettingsSaveState(type);
+  }
+}
+
+function updateSettingsSaveState(type) {
+  const indicator = $(`settings-${type}-state`);
+  const button = $(`settings-${type}-save`);
+  if (!indicator || !button) return;
+  if (state.contextProfileSaving[type]) {
+    indicator.textContent = "Saving…";
+    button.disabled = true;
+  } else if (settingsProfileDirty(type)) {
+    indicator.textContent = "Unsaved changes";
+    button.disabled = false;
+  } else {
+    indicator.textContent = savedProfileContext(type).trim()
+      ? "Saved to OneDrive"
+      : "";
+    button.disabled = true;
+  }
+}
+
+async function saveSettingsProfile(type) {
+  const field = settingsField(type);
+  if (!field || state.contextProfileSaving[type]) return;
+  const text = field.value;
+  state.contextProfileSaving[type] = true;
+  updateSettingsSaveState(type);
+  try {
+    // Let an in-flight load settle first so it can't overwrite this save.
+    if (state.contextProfilesPromise) {
+      await state.contextProfilesPromise.catch(() => {});
+    }
+    await saveContextProfile(type, text);
+    state.contextProfiles[type] = text;
+    state.contextProfilesLoaded = true;
+    state.contextProfilesError = "";
+    renderSavedContextPreview();
+    renderSettingsStatus();
+    toast(
+      type === "professional"
+        ? "Professional context saved to OneDrive."
+        : "Personal context saved to OneDrive."
+    );
+  } catch (error) {
+    if (error instanceof AuthRequiredError) {
+      $("settings-view").hidden = true;
+      $("lesson-view").hidden = true;
+      return showSignIn();
+    }
+    toast("Couldn't save to OneDrive. Check your connection and try again.", 6500);
+    const indicator = $(`settings-${type}-state`);
+    if (indicator) indicator.textContent = "Couldn't save — try again";
+  } finally {
+    state.contextProfileSaving[type] = false;
+    // Recompute dirty/saved state, but keep a failure message visible.
+    const indicator = $(`settings-${type}-state`);
+    const failed = indicator?.textContent.startsWith("Couldn't save");
+    if (!failed) updateSettingsSaveState(type);
+    else if ($(`settings-${type}-save`)) {
+      $(`settings-${type}-save`).disabled = false;
+    }
+  }
+}
+
+function openSettings({ focusType = null, returnToLesson = false } = {}) {
+  state.settingsReturnToLesson = returnToLesson;
+  if (returnToLesson) $("lesson-view").hidden = true;
+  showView("settings");
+  $("settings-scroll").scrollTop = 0;
+  // Show the cached copy instantly, then refresh from OneDrive.
+  for (const type of PROFILE_TYPES) {
+    const field = settingsField(type);
+    if (field && !settingsProfileDirty(type)) {
+      field.value = savedProfileContext(type);
+    }
+    updateSettingsSaveState(type);
+  }
+  renderSettingsStatus();
+  const focusField = () => {
+    if (focusType && !$("settings-view").hidden) {
+      settingsField(focusType)?.focus();
+    }
+  };
+  refreshContextProfiles({ force: true })
+    .then(focusField)
+    .catch(() => {
+      $("settings-view").hidden = true;
+      $("lesson-view").hidden = true;
+      showSignIn();
+    });
+  setTimeout(focusField, 80);
+}
+
+function closeSettings() {
+  if (PROFILE_TYPES.some((type) => state.contextProfileSaving[type])) {
+    toast("Still saving — one moment.");
+    return;
+  }
+  const dirty = PROFILE_TYPES.filter((type) => settingsProfileDirty(type));
+  if (
+    dirty.length &&
+    !confirm("You have unsaved context changes. Leave without saving?")
+  ) {
+    return;
+  }
+  // Discard unsaved edits so the next open shows what's actually saved.
+  for (const type of dirty) {
+    const field = settingsField(type);
+    if (field) field.value = savedProfileContext(type);
+    updateSettingsSaveState(type);
+  }
+  const returnToLesson = state.settingsReturnToLesson;
+  state.settingsReturnToLesson = false;
+  showView("library");
+  if (returnToLesson) {
+    renderSavedContextPreview();
+    $("lesson-view").hidden = false;
+  }
+}
+
+function bindSettings() {
+  $("settings-button").addEventListener("click", () => openSettings());
+  $("settings-back").addEventListener("click", closeSettings);
+  $("saved-context-edit").addEventListener("click", () => {
+    const mode = selectedLessonOption("mode") || "engagement-brief";
+    openSettings({
+      focusType: profileContextTypeForMode(mode),
+      returnToLesson: true,
+    });
+  });
+  for (const type of PROFILE_TYPES) {
+    settingsField(type)?.addEventListener("input", () =>
+      updateSettingsSaveState(type)
+    );
+    $(`settings-${type}-save`)?.addEventListener("click", () =>
+      saveSettingsProfile(type)
+    );
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("settings-view").hidden) {
+      // Registered before the lesson form's Escape handler; returning to
+      // the form must not let the same keypress close it too.
+      event.stopImmediatePropagation();
+      closeSettings();
+    }
+  });
 }
 
 // Mode presets: Engagement Brief = handle a client request end to end
@@ -979,28 +1262,8 @@ function applyLessonMode(mode) {
   const description = $("lesson-description");
   const context = $("lesson-context");
   const skillDive = mode === "skill-dive";
-  // Show only the saved profile that applies to this mode.
-  const professionalField = $("lesson-saved-professional");
-  const personalField = $("lesson-saved-personal");
-  if (professionalField) professionalField.hidden = skillDive;
-  if (personalField) personalField.hidden = !skillDive;
-  const professionalLabel = $("saved-professional-label");
-  const personalLabel = $("saved-personal-label");
-  if (professionalLabel) professionalLabel.hidden = skillDive;
-  if (personalLabel) personalLabel.hidden = !skillDive;
-  const summary = $("saved-context-summary");
-  if (summary) {
-    summary.textContent = skillDive
-      ? "Saved personal context"
-      : "Saved professional context";
-  }
-  const help = $("saved-context-help");
-  if (help) {
-    help.textContent = skillDive
-      ? "Saved on this device and included in every Skill Dive request, so you don't rewrite it each time. Edit anytime."
-      : "Saved on this device and included in every Engagement Brief request, so you don't rewrite it each time. Edit anytime.";
-  }
-  loadSavedProfileContexts();
+  // Preview the saved profile that applies to this mode.
+  renderSavedContextPreview();
   if (skillDive) {
     selectLessonOption("chapters", "5");
     selectLessonOption("length", "default");
@@ -1056,28 +1319,31 @@ async function submitLessonForm(event) {
     return;
   }
   const persistentContextType = profileContextTypeForMode(mode);
-  const request = {
-    type: "deep-dive-lesson-request",
-    version: 1,
-    mode,
-    topic,
-    engagementName: mode === "skill-dive" ? "" : topic,
-    description: $("lesson-description").value.trim(),
-    context: $("lesson-context").value.trim(),
-    persistentContext: savedProfileContext(persistentContextType).trim(),
-    persistentContextType,
-    chapters: Number(selectedLessonOption("chapters")) || 5,
-    length: selectedLessonOption("length") || "default",
-    language: selectedLessonOption("language") || "English",
-    status: "requested",
-    requestedAt: new Date().toISOString(),
-    source: "my-learnings-pwa",
-  };
   const submitButton = $("lesson-submit");
   state.lessonSubmitting = true;
   submitButton.disabled = true;
-  submitButton.textContent = "Sending…";
+  submitButton.textContent = "Loading saved context…";
   try {
+    // Freshest saved profile from OneDrive; cache fallback if unreachable.
+    await refreshContextProfiles({ force: true });
+    const request = {
+      type: "deep-dive-lesson-request",
+      version: 1,
+      mode,
+      topic,
+      engagementName: mode === "skill-dive" ? "" : topic,
+      description: $("lesson-description").value.trim(),
+      context: $("lesson-context").value.trim(),
+      persistentContext: savedProfileContext(persistentContextType).trim(),
+      persistentContextType,
+      chapters: Number(selectedLessonOption("chapters")) || 5,
+      length: selectedLessonOption("length") || "default",
+      language: selectedLessonOption("language") || "English",
+      status: "requested",
+      requestedAt: new Date().toISOString(),
+      source: "my-learnings-pwa",
+    };
+    submitButton.textContent = "Sending…";
     await submitLessonRequest(request);
     state.lessonSubmitting = false;
     closeLessonForm();
@@ -1994,7 +2260,8 @@ function wireControls() {
   $("lesson-cancel").addEventListener("click", closeLessonForm);
   $("lesson-backdrop").addEventListener("click", closeLessonForm);
   $("lesson-form").addEventListener("submit", submitLessonForm);
-  bindSavedProfileContexts();
+  bindSettings();
+  renderSavedContextPreview();
   document.querySelectorAll("[data-option-group]").forEach((group) => {
     group.querySelectorAll("button").forEach((button) => {
       button.addEventListener("click", () => {
@@ -2010,7 +2277,13 @@ function wireControls() {
     });
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("lesson-view").hidden) closeLessonForm();
+    if (
+      event.key === "Escape" &&
+      !$("lesson-view").hidden &&
+      $("settings-view").hidden
+    ) {
+      closeLessonForm();
+    }
   });
   $("series-refresh").addEventListener("click", () => loadEpisodes({ quiet: true }));
   $("series-back").addEventListener("click", () => {
@@ -2180,6 +2453,9 @@ async function init() {
   showView("library");
   restoreLastPlayed();
   renderContinue();
+  // Saved context profiles load/migrate in the background; the library
+  // never waits on them.
+  refreshContextProfiles();
   await loadLibrary();
 }
 

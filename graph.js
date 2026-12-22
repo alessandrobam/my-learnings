@@ -18,7 +18,13 @@ export class AuthRequiredError extends Error {
 
 async function graphFetch(
   path,
-  { retryOn401 = true, method = "GET", body = null, contentType = null } = {}
+  {
+    retryOn401 = true,
+    method = "GET",
+    body = null,
+    contentType = null,
+    responseType = "json",
+  } = {}
 ) {
   const token = await getAccessToken();
   if (!token) throw new AuthRequiredError();
@@ -37,6 +43,7 @@ async function graphFetch(
       method,
       body,
       contentType,
+      responseType,
     });
   }
   if (response.status === 401) throw new AuthRequiredError();
@@ -55,6 +62,7 @@ async function graphFetch(
     throw error;
   }
   if (response.status === 204) return null;
+  if (responseType === "text") return response.text();
   return response.json();
 }
 
@@ -341,6 +349,24 @@ async function readBlobWithProgress(response, expectedSize, onProgress) {
 // status to "done". Writing needs the Files.ReadWrite scope; a token issued
 // before that scope was added gets a 403 here (error.status === 403).
 
+// Create a drive-root folder if it does not exist yet. 409 means it is
+// already there, which is exactly what callers want.
+async function ensureDriveRootFolder(folder) {
+  try {
+    await graphFetch("/me/drive/root/children", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: folder,
+        folder: {},
+        "@microsoft.graph.conflictBehavior": "fail",
+      }),
+    });
+  } catch (error) {
+    if (error.status !== 409) throw error;
+  }
+}
+
 function slugifyTopic(topic) {
   const slug = String(topic)
     .normalize("NFD")
@@ -364,20 +390,7 @@ function requestFileName(request) {
 
 export async function submitLessonRequest(request) {
   const folder = CONFIG.requestsFolderName;
-  try {
-    await graphFetch("/me/drive/root/children", {
-      method: "POST",
-      contentType: "application/json",
-      body: JSON.stringify({
-        name: folder,
-        folder: {},
-        "@microsoft.graph.conflictBehavior": "fail",
-      }),
-    });
-  } catch (error) {
-    // 409 = folder already exists, which is exactly what we want.
-    if (error.status !== 409) throw error;
-  }
+  await ensureDriveRootFolder(folder);
   const path =
     `/me/drive/root:/${encodeURIComponent(folder)}` +
     `/${encodeURIComponent(requestFileName(request))}:/content` +
@@ -486,4 +499,176 @@ export async function deleteLessonRequest(request) {
     if (error.status === 404) return; // already gone = deleted
     throw error;
   }
+}
+
+// ── Persistent context profiles (Settings) ───────────────────────────────────
+// Ali's standing background, stored as plain-text files in a drive-root
+// settings folder (CONFIG.settingsFolderName, sibling of the requests
+// folder, outside the series tree):
+//   My Learnings Settings/professional-context.txt → Engagement Brief
+//   My Learnings Settings/personal-context.txt     → Skill Dive
+// OneDrive is the source of truth so the profiles follow Ali across
+// devices and can be edited as files. localStorage keeps a last-known
+// cache for offline use and for migrating text typed before this feature
+// existed (when profiles were device-only).
+
+export const CONTEXT_PROFILE_FILES = {
+  professional: "professional-context.txt",
+  personal: "personal-context.txt",
+};
+
+const CONTEXT_PROFILE_TYPES = Object.keys(CONTEXT_PROFILE_FILES);
+
+// Cache keys predate OneDrive storage; keeping them means text Ali already
+// typed on this device is found and migrated instead of lost.
+const CONTEXT_PROFILE_CACHE_KEYS = {
+  professional: "learnings.profileContext.professional",
+  personal: "learnings.profileContext.personal",
+};
+// Set once a profile is known to live in OneDrive, so deliberately
+// clearing the OneDrive file later is not undone by re-migrating a stale
+// on-device copy.
+const CONTEXT_PROFILE_SYNCED_KEYS = {
+  professional: "learnings.profileContext.synced.professional",
+  personal: "learnings.profileContext.synced.personal",
+};
+
+function settingsFolderName() {
+  return CONFIG.settingsFolderName || "My Learnings Settings";
+}
+
+function assertContextProfileType(type) {
+  if (!CONTEXT_PROFILE_TYPES.includes(type)) {
+    throw new Error(`Unknown context profile: ${type}`);
+  }
+}
+
+function contextProfilePath(type) {
+  return (
+    `/me/drive/root:/${encodeURIComponent(settingsFolderName())}` +
+    `/${encodeURIComponent(CONTEXT_PROFILE_FILES[type])}:/content`
+  );
+}
+
+function readLocal(key) {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key, value) {
+  try {
+    globalThis.localStorage?.setItem(key, value);
+  } catch {
+    /* storage full/blocked: OneDrive still holds the profile */
+  }
+}
+
+export function cachedContextProfiles() {
+  return {
+    professional: readLocal(CONTEXT_PROFILE_CACHE_KEYS.professional) || "",
+    personal: readLocal(CONTEXT_PROFILE_CACHE_KEYS.personal) || "",
+  };
+}
+
+function cacheContextProfile(type, text) {
+  writeLocal(CONTEXT_PROFILE_CACHE_KEYS[type], text);
+}
+
+function markContextProfileSynced(type) {
+  writeLocal(CONTEXT_PROFILE_SYNCED_KEYS[type], "1");
+}
+
+function contextProfileWasSynced(type) {
+  return readLocal(CONTEXT_PROFILE_SYNCED_KEYS[type]) === "1";
+}
+
+// Returns the file's text, or null when the folder/file does not exist yet.
+async function readContextProfileFile(type) {
+  try {
+    return await graphFetch(contextProfilePath(type), {
+      responseType: "text",
+    });
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+// Write one profile to OneDrive, creating the settings folder if needed,
+// and refresh the on-device cache. Returns the saved text.
+export async function saveContextProfile(type, text) {
+  assertContextProfileType(type);
+  const value = String(text ?? "");
+  await ensureDriveRootFolder(settingsFolderName());
+  await graphFetch(
+    `${contextProfilePath(type)}?@microsoft.graph.conflictBehavior=replace`,
+    {
+      method: "PUT",
+      contentType: "text/plain; charset=utf-8",
+      body: value,
+    }
+  );
+  cacheContextProfile(type, value);
+  markContextProfileSynced(type);
+  return value;
+}
+
+async function loadContextProfile(type, cached) {
+  const remote = await readContextProfileFile(type);
+  if (remote && remote.trim()) {
+    // OneDrive wins over any on-device copy.
+    cacheContextProfile(type, remote);
+    markContextProfileSynced(type);
+    return { text: remote, source: "onedrive", migrated: false };
+  }
+  // File missing or empty. Migrate text typed on this device before
+  // OneDrive storage existed — once; after that an empty file is a
+  // deliberate clear and stays empty.
+  if (cached && !contextProfileWasSynced(type)) {
+    await saveContextProfile(type, cached);
+    return { text: cached, source: "onedrive", migrated: true };
+  }
+  cacheContextProfile(type, "");
+  if (remote !== null) markContextProfileSynced(type);
+  return { text: "", source: "onedrive", migrated: false };
+}
+
+// Load both profiles. Missing folder/files are empty profiles, not an
+// error. A profile that cannot be read (offline, Graph hiccup) falls back
+// to its on-device cache and reports the failure in `errors`; an auth
+// failure throws AuthRequiredError so the app can ask for sign-in.
+// Result: { professional, personal, source, migrated, errors } where
+// source is "onedrive" | "cache" | "mixed".
+export async function loadContextProfiles() {
+  const cached = cachedContextProfiles();
+  const profiles = { professional: "", personal: "" };
+  const migrated = [];
+  const errors = {};
+  let fromOneDrive = 0;
+  let fromCache = 0;
+  await Promise.all(
+    CONTEXT_PROFILE_TYPES.map(async (type) => {
+      try {
+        const result = await loadContextProfile(type, cached[type]);
+        profiles[type] = result.text;
+        if (result.migrated) migrated.push(type);
+        fromOneDrive += 1;
+      } catch (error) {
+        if (error instanceof AuthRequiredError) throw error;
+        profiles[type] = cached[type];
+        errors[type] = error;
+        fromCache += 1;
+      }
+    })
+  );
+  return {
+    ...profiles,
+    source:
+      fromCache === 0 ? "onedrive" : fromOneDrive === 0 ? "cache" : "mixed",
+    migrated,
+    errors,
+  };
 }

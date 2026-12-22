@@ -61,6 +61,9 @@
         <h1>Library</h1>
       </div>
       <div class="header-actions">
+        <button id="settings-button" class="icon-button" type="button" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.49.49 0 0 0 .12-.64l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.47-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54a7.03 7.03 0 0 0-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.84a.49.49 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.64l1.92 3.32c.14.24.42.34.59.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7.03 7.03 0 0 0 1.62-.94l2.39.96c.22.1.49 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.64l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>
+        </button>
         <button id="library-refresh" class="icon-button" type="button" aria-label="Refresh">
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08a6 6 0 1 1-1.41-6.24L13 11h7V4z"/></svg>
         </button>
@@ -275,19 +278,13 @@
       <details class="saved-context" id="saved-context">
         <summary id="saved-context-summary">Saved professional context</summary>
         <p class="saved-context-help" id="saved-context-help">
-          Saved on this device and included in every Engagement Brief request,
-          so you don't rewrite it each time. Edit anytime.
+          Included in every Engagement Brief request, so you don't rewrite it
+          each time. Saved to OneDrive &rsaquo; My Learnings Settings.
         </p>
-        <label class="lesson-label saved-context-label" id="saved-professional-label"
-               for="lesson-saved-professional">Saved professional context</label>
-        <textarea id="lesson-saved-professional" class="lesson-input lesson-context" rows="4"
-                  placeholder="Your role, company, client industry, systems landscape, team you can engage…"
-                  autocomplete="off"></textarea>
-        <label class="lesson-label saved-context-label" id="saved-personal-label"
-               for="lesson-saved-personal" hidden>Saved personal context</label>
-        <textarea id="lesson-saved-personal" class="lesson-input lesson-context" rows="4"
-                  placeholder="Your current level, goals, tools you use, time you have to learn…"
-                  autocomplete="off" hidden></textarea>
+        <div class="saved-context-preview" id="saved-context-preview"></div>
+        <button class="saved-context-edit" id="saved-context-edit" type="button">
+          Edit in Settings
+        </button>
       </details>
 
       <span class="lesson-label" id="lesson-chapters-label">Chapters</span>
@@ -318,6 +315,62 @@
       </button>
       <button id="lesson-cancel" class="lesson-cancel" type="button">Cancel</button>
     </form>
+  </section>
+
+  <!-- ── Settings (persistent context profiles) ─────────────────────── -->
+  <section id="settings-view" class="view" hidden aria-label="Settings">
+    <header class="app-header">
+      <button id="settings-back" class="icon-button" type="button" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+      </button>
+      <div class="settings-heading">
+        <p class="header-sub">My Learnings</p>
+        <h1>Settings</h1>
+      </div>
+      <span class="header-spacer"></span>
+    </header>
+    <main class="scroll-area" id="settings-scroll">
+      <p class="settings-intro">
+        Your saved context is included in every lesson request of its type,
+        so lessons are tailored to your reality instead of generic.
+      </p>
+      <p class="settings-storage">
+        Saved to OneDrive &rsaquo; My Learnings Settings
+        (<code>professional-context.txt</code> ·
+        <code>personal-context.txt</code>) — edit here or as files there.
+      </p>
+      <div id="settings-status" class="status-area"></div>
+
+      <div class="settings-card">
+        <label class="lesson-label settings-label" for="settings-professional">
+          Professional context — included in every Engagement Brief
+        </label>
+        <textarea id="settings-professional" class="lesson-input lesson-context settings-input"
+                  rows="6" autocomplete="off"
+                  placeholder="Your role, company, client industry, systems landscape, team you can engage…"></textarea>
+        <div class="settings-actions">
+          <span class="settings-save-state" id="settings-professional-state"
+                role="status" aria-live="polite"></span>
+          <button class="settings-save" id="settings-professional-save"
+                  type="button" data-save-profile="professional">Save</button>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <label class="lesson-label settings-label" for="settings-personal">
+          Personal context — included in every Skill Dive
+        </label>
+        <textarea id="settings-personal" class="lesson-input lesson-context settings-input"
+                  rows="6" autocomplete="off"
+                  placeholder="Your current level, goals, tools you use, time you have to learn…"></textarea>
+        <div class="settings-actions">
+          <span class="settings-save-state" id="settings-personal-state"
+                role="status" aria-live="polite"></span>
+          <button class="settings-save" id="settings-personal-save"
+                  type="button" data-save-profile="personal">Save</button>
+        </div>
+      </div>
+    </main>
   </section>
 
   <div id="toast" role="status" aria-live="polite" hidden></div>

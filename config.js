@@ -25,6 +25,11 @@ export const CONFIG = {
   // as a series.
   requestsFolderName: "My Learnings Requests",
 
+  // Drive-root folder for app settings, sibling of the requests folder and
+  // outside rootFolderPath so it never shows up as a series. Persistent
+  // context profiles live here as plain-text files.
+  settingsFolderName: "My Learnings Settings",
+
   // Audio file extensions treated as episodes.
   audioExtensions: [".m4a", ".mp3", ".wav", ".ogg", ".aac"],
 };
