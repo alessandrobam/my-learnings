@@ -440,6 +440,7 @@ export async function listLessonRequests() {
           description: data.description || "",
           context: data.context || "",
           chapters: data.chapters ?? null,
+          includeTechBackground: data.includeTechBackground === true,
           length: data.length || null,
           language: data.language || null,
           status: data.status || "requested",

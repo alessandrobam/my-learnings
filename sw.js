@@ -7,7 +7,7 @@
 // Bump SHELL_CACHE version whenever shell files change.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const SHELL_CACHE = "learnings-shell-v16";
+const SHELL_CACHE = "learnings-shell-v17";
 
 const SHELL_FILES = [
   "./",

@@ -63,6 +63,9 @@ const state = {
   libraryView: localStorage.getItem(LIBRARY_VIEW_KEY) === "cards" ? "cards" : "list",
   archivedOpen: false,
   lessonSubmitting: false,
+  // Total chapters for the next request, including the optional
+  // technology-background chapter when its flag is on.
+  lessonChapters: 4,
   pendingLessonRequests: [],
   confirmingDeleteRequestKey: null,
   deletingRequestKey: null,
@@ -818,6 +821,7 @@ function renderLessonRequests() {
       const details = [
         date ? `Requested ${date}` : "Requested",
         request.chapters ? `${request.chapters} chapters` : "",
+        request.includeTechBackground ? "+ Tech background" : "",
         request.length === "shorter" ? "Shorter episodes" : "",
         request.language || "",
       ]
@@ -939,6 +943,35 @@ function selectLessonOption(group, value) {
       button.classList.toggle("selected", selected);
       button.setAttribute("aria-pressed", String(selected));
     });
+}
+
+// The chapter buttons are presets for the *total* chapter count. The
+// technology-background flag adds/removes one from that total, which can
+// land between presets (e.g. 7 + 1 = 8); state.lessonChapters is the
+// source of truth and the label always shows the total.
+function setLessonChapters(count) {
+  const total = Math.max(1, Math.round(Number(count)) || 1);
+  state.lessonChapters = total;
+  selectLessonOption("chapters", String(total));
+  const label = $("lesson-chapters-total");
+  if (label) label.textContent = `· ${total} total`;
+}
+
+function includeTechBackground(mode) {
+  return (
+    mode !== "skill-dive" &&
+    Boolean($("lesson-tech-background")?.checked)
+  );
+}
+
+// The flag only applies to Engagement Brief: hide it for Skill Dive and
+// clear it so a Skill Dive request can never carry it.
+function syncTechBackgroundOption(mode) {
+  const option = $("tech-background-option");
+  const toggle = $("lesson-tech-background");
+  const skillDive = mode === "skill-dive";
+  if (option) option.hidden = skillDive;
+  if (skillDive && toggle) toggle.checked = false;
 }
 
 // Persistent context profiles: professional feeds Engagement Brief,
@@ -1253,8 +1286,9 @@ function bindSettings() {
 
 // Mode presets: Engagement Brief = handle a client request end to end
 // (4 shorter chapters: paths, trade-offs/complexity, questions/staffing,
-// proposed phases/response). Skill Dive = deeper build
-// (5 default-length chapters). Chapters/length/language stay editable after.
+// proposed phases/response; 5 with the technology-background flag on).
+// Skill Dive = deeper build (5 default-length chapters).
+// Chapters/length/language stay editable after.
 function applyLessonMode(mode) {
   const note = $("lesson-mode-note");
   const topicLabel = $("lesson-topic-label");
@@ -1262,10 +1296,11 @@ function applyLessonMode(mode) {
   const description = $("lesson-description");
   const context = $("lesson-context");
   const skillDive = mode === "skill-dive";
+  syncTechBackgroundOption(mode);
   // Preview the saved profile that applies to this mode.
   renderSavedContextPreview();
   if (skillDive) {
-    selectLessonOption("chapters", "5");
+    setLessonChapters(5);
     selectLessonOption("length", "default");
     if (note) {
       note.textContent =
@@ -1282,7 +1317,7 @@ function applyLessonMode(mode) {
         "Anything specific to this topic: a project you're applying it to, a deadline, what you've already tried…";
     }
   } else {
-    selectLessonOption("chapters", "4");
+    setLessonChapters(includeTechBackground(mode) ? 5 : 4);
     selectLessonOption("length", "shorter");
     if (note) {
       note.textContent =
@@ -1336,7 +1371,8 @@ async function submitLessonForm(event) {
       context: $("lesson-context").value.trim(),
       persistentContext: savedProfileContext(persistentContextType).trim(),
       persistentContextType,
-      chapters: Number(selectedLessonOption("chapters")) || 5,
+      includeTechBackground: includeTechBackground(mode),
+      chapters: state.lessonChapters || 5,
       length: selectedLessonOption("length") || "default",
       language: selectedLessonOption("language") || "English",
       status: "requested",
@@ -1351,6 +1387,10 @@ async function submitLessonForm(event) {
     $("lesson-topic").value = "";
     $("lesson-description").value = "";
     $("lesson-context").value = "";
+    // The flag is per-request and defaults off for the next lesson.
+    const techToggle = $("lesson-tech-background");
+    if (techToggle) techToggle.checked = false;
+    setLessonChapters(mode === "skill-dive" ? 5 : 4);
     toast("Lesson requested — it'll appear here when ready.");
     refreshLessonRequests();
   } catch (error) {
@@ -2260,6 +2300,13 @@ function wireControls() {
   $("lesson-cancel").addEventListener("click", closeLessonForm);
   $("lesson-backdrop").addEventListener("click", closeLessonForm);
   $("lesson-form").addEventListener("submit", submitLessonForm);
+  $("lesson-tech-background")?.addEventListener("change", (event) => {
+    // Add/remove the background chapter from the current total, keeping
+    // any chapter count the user picked manually.
+    setLessonChapters(state.lessonChapters + (event.target.checked ? 1 : -1));
+  });
+  syncTechBackgroundOption(selectedLessonOption("mode") || "engagement-brief");
+  setLessonChapters(state.lessonChapters);
   bindSettings();
   renderSavedContextPreview();
   document.querySelectorAll("[data-option-group]").forEach((group) => {
@@ -2272,6 +2319,9 @@ function wireControls() {
         });
         if (group.dataset.optionGroup === "mode") {
           applyLessonMode(button.dataset.value);
+        }
+        if (group.dataset.optionGroup === "chapters") {
+          setLessonChapters(Number(button.dataset.value));
         }
       });
     });

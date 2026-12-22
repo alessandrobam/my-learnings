@@ -2032,6 +2032,81 @@ textarea.lesson-context {
 }
 .saved-context-edit:active { opacity: 0.65; }
 
+/* ── Technology-background flag (Engagement Brief only) ─────────────────── */
+
+.tech-background-option {
+  margin-top: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 244, 228, 0.03);
+  padding: 14px;
+}
+.tech-background-option[hidden] { display: none; }
+.tech-background-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+.tech-background-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.tech-background-title {
+  color: var(--text-secondary);
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.tech-background-help {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.tech-background-toggle input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(255, 244, 228, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 244, 228, 0.14) inset;
+  position: relative;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+.tech-background-toggle input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+.tech-background-toggle input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+.tech-background-toggle input[type="checkbox"]:checked::after {
+  transform: translateX(20px);
+  background: var(--accent-ink);
+}
+.tech-background-toggle input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.lesson-chapters-total {
+  color: var(--accent);
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
 /* ── Settings ───────────────────────────────────────────────────────────── */
 
 #settings-view {

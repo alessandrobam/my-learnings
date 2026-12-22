@@ -287,7 +287,23 @@
         </button>
       </details>
 
-      <span class="lesson-label" id="lesson-chapters-label">Chapters</span>
+      <div class="tech-background-option" id="tech-background-option">
+        <label class="tech-background-toggle" for="lesson-tech-background">
+          <span class="tech-background-copy">
+            <span class="tech-background-title">Add technology background chapter</span>
+            <span class="tech-background-help" id="lesson-tech-background-help">
+              Adds a first chapter explaining the underlying technology before
+              the engagement chapters.
+            </span>
+          </span>
+          <input id="lesson-tech-background" type="checkbox" role="switch"
+                 aria-describedby="lesson-tech-background-help">
+        </label>
+      </div>
+
+      <span class="lesson-label" id="lesson-chapters-label">
+        Chapters <span class="lesson-chapters-total" id="lesson-chapters-total">· 4 total</span>
+      </span>
       <div class="option-row" role="group" aria-labelledby="lesson-chapters-label"
            data-option-group="chapters">
         <button type="button" data-value="3" aria-pressed="false">3</button>
