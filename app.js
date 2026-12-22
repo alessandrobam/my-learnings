@@ -2584,8 +2584,8 @@ function wireControls() {
 
   // Infographic: button and artwork both open the overlay; audio keeps
   // playing underneath. Close via button, backdrop tap, or Escape.
-  $("btn-infographic").addEventListener("click", openInfographic);
-  $("player-artwork").addEventListener("click", openInfographic);
+  $("btn-infographic").addEventListener("click", () => openInfographic());
+  $("player-artwork").addEventListener("click", () => openInfographic());
   $("player-artwork").addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
