@@ -271,6 +271,27 @@ export async function listEpisodes(folderId) {
       };
     })
     .sort((a, b) => naturalCompare(a.name, b.name));
+  // Images not matched to an episode are course-level images. Engagement
+  // Briefs deliver one summary infographic ("<Series> - Summary.png") with
+  // no matching audio, so it rides along as episodes.summaryImage (and all
+  // unmatched images as episodes.courseImages) instead of being dropped.
+  const matchedBaseNames = new Set(episodes.map((ep) => ep.title));
+  episodes.courseImages = items
+    .filter(
+      (item) =>
+        item.file && isImageFile(item.name) && !matchedBaseNames.has(baseName(item.name))
+    )
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      title: baseName(item.name),
+      size: item.size ?? null,
+      imageUrl: item["@microsoft.graph.downloadUrl"] || null,
+      imageId: item.id,
+    }))
+    .sort((a, b) => naturalCompare(a.name, b.name));
+  episodes.summaryImage =
+    episodes.courseImages.find((image) => /summary/i.test(image.title)) || null;
   // Mode metadata rides along on the array (episodes.mode) so callers keep
   // the plain-array shape; null when the folder has no _mode.json.
   const metadata = items
