@@ -434,11 +434,18 @@ export async function listLessonRequests() {
         return {
           id: file.id || null,
           fileName: file.name,
+          // Carried so an edit can rewrite the file without losing the
+          // request's identity (type/version/source/status/requestedAt).
+          type: data.type || null,
+          version: data.version ?? null,
+          source: data.source || null,
           topic: data.topic || fallback.topic,
           mode: data.mode || null,
           engagementName: data.engagementName || "",
           description: data.description || "",
           context: data.context || "",
+          persistentContext: data.persistentContext || "",
+          persistentContextType: data.persistentContextType || null,
           chapters: data.chapters ?? null,
           includeTechBackground: data.includeTechBackground === true,
           length: data.length || null,
@@ -455,26 +462,77 @@ export async function listLessonRequests() {
 }
 
 function requestFromFileName(file) {
+  // Same shape as a parsed request, with editable fields blank/default so
+  // the edit form can prefill from either source.
+  const blank = {
+    id: file.id || null,
+    fileName: file.name,
+    type: null,
+    version: null,
+    source: null,
+    mode: null,
+    engagementName: "",
+    description: "",
+    context: "",
+    persistentContext: "",
+    persistentContextType: null,
+    chapters: null,
+    includeTechBackground: false,
+    length: null,
+    language: null,
+    status: "requested",
+  };
   const match = file.name.match(
     /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-(.+)\.json$/i
   );
   if (!match) {
     return {
-      id: file.id || null,
-      fileName: file.name,
+      ...blank,
       topic: baseName(file.name),
-      status: "requested",
       requestedAt: file.createdDateTime || null,
     };
   }
   const [, y, mo, d, h, mi, s, slug] = match;
   return {
-    id: file.id || null,
-    fileName: file.name,
+    ...blank,
     topic: slug.replace(/-/g, " "),
-    status: "requested",
     requestedAt: `${y}-${mo}-${d}T${h}:${mi}:${s}Z`,
   };
+}
+
+// Rewrite one pending request file in place (same OneDrive item, so the
+// filename never changes). The payload carries the edited fields; the
+// request's identity — type, version, source, status, requestedAt — is
+// preserved from the original even if the payload disagrees.
+export async function updateLessonRequest(request, payload) {
+  const id = request?.id;
+  const fileName = request?.fileName;
+  let path;
+  if (id) {
+    path = `/me/drive/items/${encodeURIComponent(id)}/content`;
+  } else if (fileName) {
+    path =
+      `/me/drive/root:/${encodeURIComponent(CONFIG.requestsFolderName)}` +
+      `/${encodeURIComponent(fileName)}:/content`;
+  } else {
+    throw new Error("This request can't be edited from the app.");
+  }
+  const merged = {
+    ...payload,
+    type: request.type || payload.type || "deep-dive-lesson-request",
+    version: request.version ?? payload.version ?? 1,
+    source: request.source || payload.source || "my-learnings-pwa",
+    status: request.status || payload.status || "requested",
+    requestedAt: request.requestedAt || payload.requestedAt,
+  };
+  return graphFetch(
+    `${path}?@microsoft.graph.conflictBehavior=replace`,
+    {
+      method: "PUT",
+      contentType: "application/json",
+      body: JSON.stringify(merged, null, 2),
+    }
+  );
 }
 
 // Delete one pending request file. Accepts the request object from

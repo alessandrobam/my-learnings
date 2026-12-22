@@ -1800,6 +1800,12 @@ body.is-playing .play-button::before {
   gap: 8px;
 }
 
+.request-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.request-edit,
 .request-delete {
   display: inline-flex;
   align-items: center;
@@ -1814,9 +1820,18 @@ body.is-playing .play-button::before {
   color: var(--text-tertiary);
   cursor: pointer;
 }
+.request-edit svg,
 .request-delete svg { fill: currentColor; }
+.request-edit:hover,
+.request-edit:active { color: var(--accent); }
+.request-edit:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.request-edit:disabled:hover { color: var(--text-tertiary); }
 .request-delete:hover,
 .request-delete:active { color: var(--danger); }
+.request-edit:focus-visible,
 .request-delete:focus-visible,
 .request-confirm-yes:focus-visible,
 .request-confirm-cancel:focus-visible {
@@ -1941,6 +1956,16 @@ body.is-playing .play-button::before {
   font-size: 14.5px;
   line-height: 1.5;
   margin: 10px 0 22px;
+}
+.lesson-edit-note {
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.5;
+  margin: 10px 0 22px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px rgba(242, 183, 102, 0.25) inset;
 }
 
 .lesson-label {

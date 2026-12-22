@@ -237,10 +237,14 @@
     <form id="lesson-form" class="lesson-sheet">
       <div class="lesson-grabber" aria-hidden="true"></div>
       <p class="lesson-kicker">Deep-dive podcast</p>
-      <h2>New lesson</h2>
-      <p class="lesson-sub">
+      <h2 id="lesson-title">New lesson</h2>
+      <p class="lesson-sub" id="lesson-sub">
         Name a topic and it will be researched, recorded as chapters with
         infographics, and added to your library.
+      </p>
+      <p class="lesson-edit-note" id="lesson-edit-note" hidden>
+        Editing a pending request — saving updates the same request and
+        refreshes it with your latest saved context from Settings.
       </p>
 
       <span class="lesson-label" id="lesson-mode-label">Learning mode</span>

@@ -18,6 +18,7 @@ import {
   downloadEpisodeBlob,
   submitLessonRequest,
   listLessonRequests,
+  updateLessonRequest,
   deleteLessonRequest,
   normalizeMode,
   loadContextProfiles,
@@ -69,6 +70,9 @@ const state = {
   pendingLessonRequests: [],
   confirmingDeleteRequestKey: null,
   deletingRequestKey: null,
+  // Snapshot of the pending request being edited in the lesson form, or
+  // null when the form is creating a new request.
+  editingRequest: null,
   // Persistent context profiles (OneDrive-backed, cache-seeded so the
   // lesson form and Settings render instantly; refreshed in background).
   contextProfiles: cachedContextProfiles(),
@@ -803,6 +807,8 @@ const requestKey = (request) => request.id || request.fileName || request.topic;
 
 const TRASH_PATH =
   "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+const PENCIL_PATH =
+  "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
 
 function renderLessonRequests() {
   const pending = state.pendingLessonRequests;
@@ -849,9 +855,20 @@ function renderLessonRequests() {
                <button class="request-confirm-cancel" type="button" data-request-action="cancel-delete" data-request-key="${escapeHtml(key)}">Cancel</button>
              </span>`
           : `<span class="request-chip">${escapeHtml(chip)}</span>
-             <button class="request-delete" type="button" data-request-action="delete" data-request-key="${escapeHtml(key)}" aria-label="Delete request ${escapeHtml(title)}" title="Delete request">
-               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${TRASH_PATH}"/></svg>
-             </button>`;
+             <span class="request-actions">
+               ${
+                 request.status === "in-progress"
+                   ? `<button class="request-edit" type="button" disabled aria-label="Edit request ${escapeHtml(title)} — already in progress, can't be edited" title="Already in progress — can't be edited">
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${PENCIL_PATH}"/></svg>
+                      </button>`
+                   : `<button class="request-edit" type="button" data-request-action="edit" data-request-key="${escapeHtml(key)}" aria-label="Edit request ${escapeHtml(title)}" title="Edit request">
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${PENCIL_PATH}"/></svg>
+                      </button>`
+               }
+               <button class="request-delete" type="button" data-request-action="delete" data-request-key="${escapeHtml(key)}" aria-label="Delete request ${escapeHtml(title)}" title="Delete request">
+                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${TRASH_PATH}"/></svg>
+               </button>
+             </span>`;
       return `
       <div class="request-row">
         <span class="request-main">
@@ -873,6 +890,19 @@ async function handleRequestAction(event) {
   if (!button || state.deletingRequestKey) return;
   const key = button.dataset.requestKey;
   const action = button.dataset.requestAction;
+  if (action === "edit") {
+    const request = state.pendingLessonRequests.find(
+      (item) => requestKey(item) === key
+    );
+    if (!request) return;
+    if (request.status === "in-progress") {
+      toast("Already in progress — this request can't be edited.");
+      return;
+    }
+    state.confirmingDeleteRequestKey = null;
+    openEditLessonForm(request);
+    return;
+  }
   if (action === "delete") {
     state.confirmingDeleteRequestKey = key;
     renderLessonRequests();
@@ -914,7 +944,38 @@ async function handleRequestAction(event) {
   }
 }
 
+// The lesson sheet doubles as the pending-request editor: edit mode swaps
+// the title/submit copy and shows the edit note. state.editingRequest
+// holds the snapshot being edited (null = creating a new request).
+function setLessonFormMode(editing) {
+  $("lesson-title").textContent = editing ? "Edit request" : "New lesson";
+  $("lesson-sub").hidden = editing;
+  $("lesson-edit-note").hidden = !editing;
+  $("lesson-submit").textContent = editing ? "Save changes" : "Request lesson";
+  $("lesson-view").setAttribute(
+    "aria-label",
+    editing ? "Edit pending lesson request" : "Request a new lesson"
+  );
+}
+
+// Back to a clean new-request form. Saved persistent profiles stay.
+// After a successful submit the mode/language selections are kept, as
+// before; discarding an edit resets to the defaults.
+function resetLessonFields({ mode = "engagement-brief", language = "English" } = {}) {
+  $("lesson-topic").value = "";
+  $("lesson-description").value = "";
+  $("lesson-context").value = "";
+  const techToggle = $("lesson-tech-background");
+  if (techToggle) techToggle.checked = false;
+  selectLessonOption("mode", mode);
+  selectLessonOption("language", language);
+  applyLessonMode(mode);
+}
+
 function openLessonForm() {
+  // An edit interrupted by sign-in resumes as an edit, values intact;
+  // otherwise this is a fresh new-request form.
+  setLessonFormMode(Boolean(state.editingRequest));
   $("lesson-view").hidden = false;
   renderSavedContextPreview();
   // Refresh the saved-context preview from OneDrive in the background.
@@ -922,9 +983,52 @@ function openLessonForm() {
   setTimeout(() => $("lesson-topic").focus(), 60);
 }
 
+function openEditLessonForm(request) {
+  state.editingRequest = { ...request };
+  const mode = normalizeMode(request.mode) || "engagement-brief";
+  // Set the flag before applyLessonMode so its chapter preset accounts
+  // for it; the request's own chapter total overrides right after.
+  const techToggle = $("lesson-tech-background");
+  if (techToggle) {
+    techToggle.checked =
+      mode !== "skill-dive" && request.includeTechBackground === true;
+  }
+  selectLessonOption("mode", mode);
+  applyLessonMode(mode);
+  $("lesson-topic").value = request.engagementName || request.topic || "";
+  $("lesson-description").value = request.description || "";
+  $("lesson-context").value = request.context || "";
+  if (Number(request.chapters) > 0) {
+    setLessonChapters(Number(request.chapters));
+  }
+  if (["default", "shorter"].includes(request.length)) {
+    selectLessonOption("length", request.length);
+  }
+  if (["English", "Portuguese"].includes(request.language)) {
+    selectLessonOption("language", request.language);
+  }
+  setLessonFormMode(true);
+  $("lesson-view").hidden = false;
+  renderSavedContextPreview();
+  refreshContextProfiles();
+  setTimeout(() => $("lesson-topic").focus(), 60);
+}
+
 function closeLessonForm() {
   if (state.lessonSubmitting) return;
   $("lesson-view").hidden = true;
+}
+
+// Cancel/backdrop/Escape: discarding an edit leaves the pending request
+// untouched and resets the sheet for the next new request.
+function cancelLessonForm() {
+  if (state.lessonSubmitting) return;
+  if (state.editingRequest) {
+    state.editingRequest = null;
+    resetLessonFields();
+    setLessonFormMode(false);
+  }
+  closeLessonForm();
 }
 
 function selectedLessonOption(group) {
@@ -1354,12 +1458,15 @@ async function submitLessonForm(event) {
     return;
   }
   const persistentContextType = profileContextTypeForMode(mode);
+  const editing = state.editingRequest;
   const submitButton = $("lesson-submit");
   state.lessonSubmitting = true;
   submitButton.disabled = true;
   submitButton.textContent = "Loading saved context…";
   try {
     // Freshest saved profile from OneDrive; cache fallback if unreachable.
+    // Editing also refreshes persistentContext from the current Settings
+    // file, so a saved edit picks up the latest standing context.
     await refreshContextProfiles({ force: true });
     const request = {
       type: "deep-dive-lesson-request",
@@ -1379,22 +1486,44 @@ async function submitLessonForm(event) {
       requestedAt: new Date().toISOString(),
       source: "my-learnings-pwa",
     };
+    if (editing) {
+      // Same file in place; identity fields stay with the original.
+      request.type = editing.type || request.type;
+      request.version = editing.version ?? request.version;
+      request.status = editing.status || request.status;
+      request.requestedAt = editing.requestedAt || request.requestedAt;
+      request.source = editing.source || request.source;
+      submitButton.textContent = "Saving…";
+      await updateLessonRequest(editing, request);
+      // Reflect the edit immediately, then reconcile with OneDrive.
+      const key = requestKey(editing);
+      state.pendingLessonRequests = state.pendingLessonRequests.map(
+        (item) => (requestKey(item) === key ? { ...item, ...request } : item)
+      );
+      renderLessonRequests();
+      state.editingRequest = null;
+      state.lessonSubmitting = false;
+      closeLessonForm();
+      resetLessonFields({ mode, language: request.language });
+      setLessonFormMode(false);
+      toast("Request updated");
+      refreshLessonRequests();
+      return;
+    }
     submitButton.textContent = "Sending…";
     await submitLessonRequest(request);
     state.lessonSubmitting = false;
     closeLessonForm();
     // Clear only this request's fields; saved persistent profiles stay.
-    $("lesson-topic").value = "";
-    $("lesson-description").value = "";
-    $("lesson-context").value = "";
-    // The flag is per-request and defaults off for the next lesson.
-    const techToggle = $("lesson-tech-background");
-    if (techToggle) techToggle.checked = false;
-    setLessonChapters(mode === "skill-dive" ? 5 : 4);
+    // The tech-background flag is per-request and defaults off.
+    resetLessonFields({ mode, language: request.language });
+    setLessonFormMode(false);
     toast("Lesson requested — it'll appear here when ready.");
     refreshLessonRequests();
   } catch (error) {
     if (error instanceof AuthRequiredError) {
+      // Keep editingRequest and the typed values: after sign-in, opening
+      // the form resumes this edit instead of starting over.
       state.lessonSubmitting = false;
       closeLessonForm();
       return showSignIn();
@@ -1405,13 +1534,18 @@ async function submitLessonForm(event) {
         "OneDrive write access isn't granted yet. Sign out and back in to approve it, then try again.",
         6500
       );
+    } else if (editing) {
+      toast(`Couldn't update that request: ${error.message}`, 6500);
     } else {
       toast(`Couldn't send the request: ${error.message}`, 6500);
     }
+    // Failure stays in the form with values (and edit target) intact.
   } finally {
     state.lessonSubmitting = false;
     submitButton.disabled = false;
-    submitButton.textContent = "Request lesson";
+    submitButton.textContent = state.editingRequest
+      ? "Save changes"
+      : "Request lesson";
   }
 }
 
@@ -2297,8 +2431,8 @@ function wireControls() {
 
   $("requests-list").addEventListener("click", handleRequestAction);
   $("new-lesson-button").addEventListener("click", openLessonForm);
-  $("lesson-cancel").addEventListener("click", closeLessonForm);
-  $("lesson-backdrop").addEventListener("click", closeLessonForm);
+  $("lesson-cancel").addEventListener("click", cancelLessonForm);
+  $("lesson-backdrop").addEventListener("click", cancelLessonForm);
   $("lesson-form").addEventListener("submit", submitLessonForm);
   $("lesson-tech-background")?.addEventListener("change", (event) => {
     // Add/remove the background chapter from the current total, keeping
@@ -2332,7 +2466,7 @@ function wireControls() {
       !$("lesson-view").hidden &&
       $("settings-view").hidden
     ) {
-      closeLessonForm();
+      cancelLessonForm();
     }
   });
   $("series-refresh").addEventListener("click", () => loadEpisodes({ quiet: true }));
