@@ -2616,11 +2616,9 @@ async function init() {
   wireControls();
   setSpeed(state.speed);
 
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {
-      /* PWA still works without the service worker */
-    });
-  }
+  // Service-worker registration + update delivery live in an inline
+  // script in index.html, so fresh HTML can force an update even when a
+  // stale cached copy of this file is still running.
 
   await refreshDownloadedIds();
 

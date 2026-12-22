@@ -397,6 +397,114 @@
 
   <audio id="audio" preload="metadata" playsinline></audio>
 
+  <script>
+    // ── Service-worker update delivery ────────────────────────────────────
+    // Inline on purpose: navigations are network-first, so this fresh HTML
+    // runs even when a stale cached app.js is still in control — it can
+    // force an update check and reload into the new shell without Ali
+    // killing/refreshing the app. (app.js no longer registers the worker.)
+    (() => {
+      if (!("serviceWorker" in navigator)) return;
+
+      // First install has no previous controller — nothing to reload into.
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      const RELOAD_KEY = "learnings.swReloadAt";
+      let registration = null;
+      let updatePending = false;
+      let reloading = false;
+
+      const isAuthRedirect = () => {
+        const params = new URLSearchParams(location.search);
+        return params.has("state") && (params.has("code") || params.has("error"));
+      };
+      const isPlaying = () => {
+        const audio = document.getElementById("audio");
+        return Boolean(audio && !audio.paused && !audio.ended);
+      };
+
+      function reloadOnce() {
+        if (reloading) return;
+        // Loop guard: never auto-reload twice in quick succession (e.g. if
+        // a deploy is somehow still serving the old shell after reload).
+        const last = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
+        if (Date.now() - last < 15000) return;
+        reloading = true;
+        sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+        location.reload();
+      }
+
+      function showUpdateToast() {
+        const el = document.getElementById("toast");
+        if (!el) return;
+        el.innerHTML = "";
+        const text = document.createElement("span");
+        text.textContent = "Update ready";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "toast-action";
+        button.textContent = "Refresh";
+        button.addEventListener("click", reloadOnce);
+        el.append(text, button);
+        el.hidden = false;
+      }
+
+      // A new worker has taken control. Reload into it right away, unless
+      // audio is playing (offer a tap instead) or a Microsoft sign-in
+      // redirect is mid-flight (defer until the URL is clean again).
+      function applyUpdate() {
+        if (!updatePending) return;
+        if (isAuthRedirect()) return;
+        if (isPlaying()) {
+          showUpdateToast();
+          return;
+        }
+        reloadOnce();
+      }
+
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController) return;
+        updatePending = true;
+        applyUpdate();
+      });
+
+      function checkForUpdate() {
+        // A deferred update (playing/auth) applies as soon as it's safe.
+        applyUpdate();
+        if (registration) registration.update().catch(() => {});
+      }
+
+      navigator.serviceWorker
+        .register("sw.js", { updateViaCache: "none" })
+        .then((reg) => {
+          registration = reg;
+          // Nudge any waiting/installing worker to activate immediately;
+          // controllerchange above then reloads into the new shell.
+          const nudge = (worker) => {
+            if (worker) worker.postMessage({ type: "SKIP_WAITING" });
+          };
+          nudge(reg.waiting);
+          reg.addEventListener("updatefound", () => {
+            const worker = reg.installing;
+            if (!worker) return;
+            worker.addEventListener("statechange", () => {
+              if (worker.state === "installed" && hadController) nudge(worker);
+            });
+          });
+          checkForUpdate();
+        })
+        .catch(() => {
+          /* PWA still works without the service worker */
+        });
+
+      // Check on return to the app (the iOS resume case) and hourly while
+      // it stays open.
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) checkForUpdate();
+      });
+      window.addEventListener("focus", checkForUpdate);
+      setInterval(checkForUpdate, 60 * 60 * 1000);
+    })();
+  </script>
   <script type="module" src="app.js"></script>
 </body>
 </html>
