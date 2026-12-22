@@ -626,6 +626,49 @@ h1, h2, p { margin: 0; }
 }
 .series-meta .done { color: var(--success); font-weight: 600; }
 
+/* Single-word course type pill: Brief (ember) vs Skill (tide) */
+.series-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+}
+.series-meta-line .series-meta { margin-top: 0; }
+.mode-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  line-height: 1.5;
+}
+.mode-pill-brief {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px rgba(242, 183, 102, 0.28) inset;
+}
+.mode-pill-skill {
+  color: #8fe0d0;
+  background: rgba(143, 224, 208, 0.12);
+  box-shadow: 0 0 0 1px rgba(143, 224, 208, 0.26) inset;
+}
+.hero-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.request-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.request-title-line .request-topic { min-width: 0; }
+
 /* Thin progress rail under each card */
 .series-progress {
   height: 3px;
@@ -1666,6 +1709,8 @@ body.is-playing .play-button::before {
 }
 .series-row-main .series-kicker + .series-row-name { margin-top: 2px; }
 .series-row-main .series-meta { margin-top: 4px; font-size: 13px; }
+.series-row-main .series-meta-line { margin-top: 4px; }
+.series-row-main .series-meta-line .series-meta { margin-top: 0; }
 .series-row-main .series-progress { display: block; margin-top: 8px; max-width: 240px; }
 
 .series-row-chevron {

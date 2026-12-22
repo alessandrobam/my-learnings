@@ -18,6 +18,7 @@ import {
   downloadEpisodeBlob,
   submitLessonRequest,
   listLessonRequests,
+  normalizeMode,
 } from "./graph.js";
 
 // ── Constants & state ────────────────────────────────────────────────────────
@@ -138,6 +139,39 @@ function seriesDisplay(name) {
     return { title: match[3].trim(), kicker: `${MONTHS[Number(match[2]) - 1]} ${match[1]}` };
   }
   return { title: String(name), kicker: "" };
+}
+
+// ── Course mode pill ─────────────────────────────────────────────────────────
+// Single-word pill per course: "Brief" (Engagement Brief) or "Skill"
+// (Skill Dive). Mode comes from the folder's _mode.json via graph.js;
+// courses made before that existed fall back to this known-course map.
+// Unknown courses get no pill — never guess a type.
+const KNOWN_COURSE_MODES = [
+  ["bpcs", "engagement-brief"],
+  ["sap ecc", "engagement-brief"],
+  ["langchain", "skill-dive"],
+  ["personal productivity", "skill-dive"],
+];
+
+function fallbackCourseMode(seriesName) {
+  const name = String(seriesName || "").toLowerCase();
+  for (const [needle, mode] of KNOWN_COURSE_MODES) {
+    if (name.includes(needle)) return mode;
+  }
+  return null;
+}
+
+function courseMode(series) {
+  return normalizeMode(series?.mode) || fallbackCourseMode(series?.name);
+}
+
+function modePillHtml(mode) {
+  const normalized = normalizeMode(mode);
+  if (!normalized) return "";
+  const brief = normalized === "engagement-brief";
+  const label = brief ? "Brief" : "Skill";
+  const full = brief ? "Engagement Brief" : "Skill Dive";
+  return `<span class="mode-pill mode-pill-${brief ? "brief" : "skill"}" title="${full}" aria-label="${full}">${label}</span>`;
 }
 
 const MINOR_WORDS = new Set(["a", "an", "and", "the", "of", "in", "on", "for", "to", "with", "-", "&"]);
@@ -460,7 +494,12 @@ async function loadLibrary({ quiet = false } = {}) {
 function seriesSummary(series) {
   const { title, kicker } = seriesDisplay(series.name);
   const stats = loadSeriesStats()[series.id];
-  const count = stats?.total ?? series.childCount;
+  // childCount includes the _mode.json metadata file when present.
+  const folderCount =
+    series.childCount == null
+      ? null
+      : Math.max(series.childCount - (series.modeSource === "metadata" ? 1 : 0), 0);
+  const count = stats?.total ?? folderCount;
   const nowPlaying = lastPlayedSeriesId() === series.id;
   let meta = count != null ? `${count} episode${count === 1 ? "" : "s"}` : "Series";
   let ratio = 0;
@@ -473,14 +512,14 @@ function seriesSummary(series) {
       ratio = Math.max(ratio, 0.03);
     }
   }
-  return { title, kicker, meta, ratio, nowPlaying };
+  return { title, kicker, meta, ratio, nowPlaying, mode: courseMode(series) };
 }
 
 const NOW_BADGE_HTML =
   '<span class="now-badge"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</span>';
 
 function seriesCardHtml(series) {
-  const { title, kicker, meta, ratio, nowPlaying } = seriesSummary(series);
+  const { title, kicker, meta, ratio, nowPlaying, mode } = seriesSummary(series);
   return `
       <button class="series-card" type="button" data-series-id="${escapeHtml(series.id)}">
         <div class="series-art">
@@ -489,13 +528,13 @@ function seriesCardHtml(series) {
         </div>
         ${kicker ? `<div class="series-kicker">${escapeHtml(kicker)}</div>` : ""}
         <div class="series-name">${escapeHtml(title)}</div>
-        <div class="series-meta">${meta}</div>
+        <div class="series-meta-line">${modePillHtml(mode)}<span class="series-meta">${meta}</span></div>
         ${ratio > 0 ? `<div class="series-progress"><span style="width:${(ratio * 100).toFixed(1)}%"></span></div>` : ""}
       </button>`;
 }
 
 function seriesRowHtml(series) {
-  const { title, kicker, meta, ratio, nowPlaying } = seriesSummary(series);
+  const { title, kicker, meta, ratio, nowPlaying, mode } = seriesSummary(series);
   return `
       <button class="series-row" type="button" data-series-id="${escapeHtml(series.id)}">
         <span class="series-row-art">
@@ -505,7 +544,7 @@ function seriesRowHtml(series) {
         <span class="series-row-main">
           ${kicker ? `<span class="series-kicker">${escapeHtml(kicker)}</span>` : ""}
           <span class="series-row-name">${escapeHtml(title)}</span>
-          <span class="series-meta">${meta}</span>
+          <span class="series-meta-line">${modePillHtml(mode)}<span class="series-meta">${meta}</span></span>
           ${ratio > 0 ? `<span class="series-progress"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>` : ""}
         </span>
         <svg class="series-row-chevron" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"/></svg>
@@ -740,14 +779,7 @@ async function refreshLessonRequests() {
             year: "numeric",
           })
         : "";
-      const modeLabel =
-        request.mode === "engagement-brief" || request.mode === "quick-learn"
-          ? "Engagement Brief"
-          : request.mode === "skill-dive"
-            ? "Skill Dive"
-            : "";
       const details = [
-        modeLabel,
         date ? `Requested ${date}` : "Requested",
         request.chapters ? `${request.chapters} chapters` : "",
         request.length === "shorter" ? "Shorter episodes" : "",
@@ -769,7 +801,7 @@ async function refreshLessonRequests() {
       return `
       <div class="request-row">
         <span class="request-main">
-          <span class="request-topic">${escapeHtml(title)}</span>
+          <span class="request-title-line">${modePillHtml(request.mode)}<span class="request-topic">${escapeHtml(title)}</span></span>
           <span class="request-meta">${escapeHtml(details)}</span>
           ${contextHint ? `<span class="request-context">${escapeHtml(contextHint)}</span>` : ""}
         </span>
@@ -1014,6 +1046,12 @@ async function loadEpisodes({ quiet = false } = {}) {
     const episodes = await listEpisodes(series.id);
     if (state.currentSeries?.id !== series.id) return; // user navigated away
     state.episodes = episodes;
+    // _mode.json spotted in the folder listing: trust it over fallback.
+    if (episodes.mode && series.mode !== episodes.mode) {
+      series.mode = episodes.mode;
+      series.modeSource = "metadata";
+      renderSeries();
+    }
     status.innerHTML = episodes.length
       ? ""
       : statusHtml({
@@ -1058,7 +1096,7 @@ function renderSeriesHero() {
       <div class="hero-text">
         ${kicker ? `<p class="hero-kicker">${escapeHtml(kicker)}</p>` : ""}
         <h2>${escapeHtml(title)}</h2>
-        <p>${escapeHtml(meta)}</p>
+        <p class="hero-meta-line">${modePillHtml(courseMode(series))}<span>${escapeHtml(meta)}</span></p>
       </div>
     </div>
     <div class="hero-actions">

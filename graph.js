@@ -73,6 +73,76 @@ async function graphList(path) {
 const naturalCompare = (a, b) =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
+// ── Course mode metadata ─────────────────────────────────────────────────────
+// A course folder may carry a tiny "_mode.json" file: {"mode":
+// "engagement-brief" | "skill-dive"} (legacy "quick-learn" also accepted).
+// The lesson watcher writes it for new courses; the app only reads it.
+// listSeries finds all of them with ONE drive search (no per-folder
+// requests); listEpisodes also spots it in the folder listing it already
+// fetched, so the detail view is right even if search indexing lags.
+
+export const MODE_METADATA_FILE = "_mode.json";
+const MODE_METADATA_NAMES = ["_mode.json", "mode.json"];
+
+export function normalizeMode(value) {
+  const mode = String(value || "").trim().toLowerCase();
+  if (mode === "engagement-brief" || mode === "quick-learn" || mode === "brief") {
+    return "engagement-brief";
+  }
+  if (mode === "skill-dive" || mode === "skill") return "skill-dive";
+  return null;
+}
+
+function isModeMetadataFile(item) {
+  return Boolean(
+    item?.file && MODE_METADATA_NAMES.includes(item.name.toLowerCase())
+  );
+}
+
+async function downloadMode(item) {
+  const url = item?.["@microsoft.graph.downloadUrl"];
+  if (!url) return null;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const data = await response.json();
+    return normalizeMode(data?.mode);
+  } catch {
+    return null;
+  }
+}
+
+// Map of series folder id -> mode, from one search across the drive.
+// Any failure (old token, search hiccup) just means no metadata modes;
+// the app falls back to its known-course map.
+async function fetchSeriesModes(seriesIds) {
+  const modes = new Map();
+  if (!seriesIds.size) return modes;
+  let items;
+  try {
+    items = await graphList(
+      `/me/drive/root/search(q='mode.json')` +
+        `?$select=id,name,file,parentReference,@microsoft.graph.downloadUrl&$top=100`
+    );
+  } catch {
+    return modes;
+  }
+  // "_mode.json" wins over "mode.json" when a folder somehow has both.
+  const candidates = items
+    .filter(isModeMetadataFile)
+    .filter((item) => seriesIds.has(item.parentReference?.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  await Promise.all(
+    candidates.map(async (item) => {
+      const folderId = item.parentReference.id;
+      if (modes.has(folderId)) return;
+      const mode = await downloadMode(item);
+      if (mode && !modes.has(folderId)) modes.set(folderId, mode);
+    })
+  );
+  return modes;
+}
+
 // Series = subfolders of the My Learnings root folder, sorted by name.
 // Resolution is deliberately forgiving: try the configured path and known
 // variants, then search the drive for a matching folder by name.
@@ -125,7 +195,7 @@ export async function listSeries() {
       `/me/drive/items/${encodeURIComponent(folder.id)}/children${select}`
     );
   }
-  return items
+  const series = items
     .filter((item) => item.folder)
     .map((item) => ({
       id: item.id,
@@ -133,8 +203,18 @@ export async function listSeries() {
       childCount: item.folder.childCount ?? null,
       createdAt: item.createdDateTime || null,
       modifiedAt: item.lastModifiedDateTime || null,
+      mode: null,
+      modeSource: null,
     }))
     .sort((a, b) => naturalCompare(a.name, b.name));
+  const modes = await fetchSeriesModes(new Set(series.map((s) => s.id)));
+  for (const item of series) {
+    if (modes.has(item.id)) {
+      item.mode = modes.get(item.id);
+      item.modeSource = "metadata";
+    }
+  }
+  return series;
 }
 
 function isAudioFile(name) {
@@ -166,7 +246,7 @@ export async function listEpisodes(folderId) {
       if (!imagesByBaseName.has(key)) imagesByBaseName.set(key, item);
     }
   }
-  return items
+  const episodes = items
     .filter((item) => item.file && isAudioFile(item.name))
     .map((item) => {
       const title = baseName(item.name);
@@ -183,6 +263,13 @@ export async function listEpisodes(folderId) {
       };
     })
     .sort((a, b) => naturalCompare(a.name, b.name));
+  // Mode metadata rides along on the array (episodes.mode) so callers keep
+  // the plain-array shape; null when the folder has no _mode.json.
+  const metadata = items
+    .filter(isModeMetadataFile)
+    .sort((a, b) => a.name.localeCompare(b.name))[0];
+  episodes.mode = metadata ? await downloadMode(metadata) : null;
+  return episodes;
 }
 
 // downloadUrls are pre-authenticated but expire after a while. Fetch a fresh
