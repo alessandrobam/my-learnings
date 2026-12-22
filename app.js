@@ -1683,11 +1683,7 @@ function episodeMetaHtml(episode) {
     parts.push(`<span>${formatTime(episode.durationMs / 1000)}</span>`);
   }
   if (episode.size) parts.push(`<span>${formatBytes(episode.size)}</span>`);
-  if (state.downloadedIds.has(episode.id)) {
-    parts.push(
-      `<span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>Downloaded</span>`
-    );
-  }
+  // Downloaded state is shown by the check circle on the row's right; no text badge (declutter, Ali Dec 22, 2026).
   const ratio =
     progress?.duration && !progress.played
       ? Math.min(progress.position / progress.duration, 1)
