@@ -18,6 +18,7 @@ import {
   downloadEpisodeBlob,
   submitLessonRequest,
   listLessonRequests,
+  deleteLessonRequest,
   normalizeMode,
 } from "./graph.js";
 
@@ -59,6 +60,9 @@ const state = {
   libraryView: localStorage.getItem(LIBRARY_VIEW_KEY) === "cards" ? "cards" : "list",
   archivedOpen: false,
   lessonSubmitting: false,
+  pendingLessonRequests: [],
+  confirmingDeleteRequestKey: null,
+  deletingRequestKey: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -764,14 +768,33 @@ async function refreshLessonRequests() {
   } catch {
     return; // offline, old token, missing folder: no section, no fuss
   }
-  const pending = requests.filter(
+  state.pendingLessonRequests = requests.filter(
     (request) =>
       request.status !== "done" && !requestAlreadyInLibrary(request)
   );
+  // A refresh must not resurrect a confirm/delete state for a gone row.
+  const keys = new Set(state.pendingLessonRequests.map(requestKey));
+  if (!keys.has(state.confirmingDeleteRequestKey)) {
+    state.confirmingDeleteRequestKey = null;
+  }
+  if (!keys.has(state.deletingRequestKey)) {
+    state.deletingRequestKey = null;
+  }
+  renderLessonRequests();
+}
+
+const requestKey = (request) => request.id || request.fileName || request.topic;
+
+const TRASH_PATH =
+  "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+
+function renderLessonRequests() {
+  const pending = state.pendingLessonRequests;
   const section = $("requests-section");
   section.hidden = pending.length === 0;
   $("requests-list").innerHTML = pending
     .map((request) => {
+      const key = requestKey(request);
       const date = request.requestedAt
         ? new Date(request.requestedAt).toLocaleDateString(undefined, {
             month: "short",
@@ -798,6 +821,20 @@ async function refreshLessonRequests() {
         : "";
       const chip =
         request.status === "in-progress" ? "In progress" : "Requested";
+      const deleting = state.deletingRequestKey === key;
+      const confirming = state.confirmingDeleteRequestKey === key;
+      const side = deleting
+        ? `<span class="request-chip">Deleting…</span>`
+        : confirming
+          ? `<span class="request-confirm">
+               <span class="request-confirm-label">Delete request?</span>
+               <button class="request-confirm-yes" type="button" data-request-action="confirm-delete" data-request-key="${escapeHtml(key)}">Delete</button>
+               <button class="request-confirm-cancel" type="button" data-request-action="cancel-delete" data-request-key="${escapeHtml(key)}">Cancel</button>
+             </span>`
+          : `<span class="request-chip">${escapeHtml(chip)}</span>
+             <button class="request-delete" type="button" data-request-action="delete" data-request-key="${escapeHtml(key)}" aria-label="Delete request ${escapeHtml(title)}" title="Delete request">
+               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${TRASH_PATH}"/></svg>
+             </button>`;
       return `
       <div class="request-row">
         <span class="request-main">
@@ -805,10 +842,59 @@ async function refreshLessonRequests() {
           <span class="request-meta">${escapeHtml(details)}</span>
           ${contextHint ? `<span class="request-context">${escapeHtml(contextHint)}</span>` : ""}
         </span>
-        <span class="request-chip">${escapeHtml(chip)}</span>
+        <span class="request-side">${side}</span>
       </div>`;
     })
     .join("");
+}
+
+// Inline confirm (no undo from the app once OneDrive deletes the file,
+// though it lands in the OneDrive recycle bin). Only pending requests are
+// deletable here — never courses.
+async function handleRequestAction(event) {
+  const button = event.target.closest("[data-request-action]");
+  if (!button || state.deletingRequestKey) return;
+  const key = button.dataset.requestKey;
+  const action = button.dataset.requestAction;
+  if (action === "delete") {
+    state.confirmingDeleteRequestKey = key;
+    renderLessonRequests();
+    return;
+  }
+  if (action === "cancel-delete") {
+    state.confirmingDeleteRequestKey = null;
+    renderLessonRequests();
+    return;
+  }
+  if (action !== "confirm-delete") return;
+  const request = state.pendingLessonRequests.find(
+    (item) => requestKey(item) === key
+  );
+  if (!request) {
+    state.confirmingDeleteRequestKey = null;
+    renderLessonRequests();
+    return;
+  }
+  state.confirmingDeleteRequestKey = null;
+  state.deletingRequestKey = key;
+  renderLessonRequests();
+  try {
+    await deleteLessonRequest(request);
+    state.pendingLessonRequests = state.pendingLessonRequests.filter(
+      (item) => requestKey(item) !== key
+    );
+    state.deletingRequestKey = null;
+    renderLessonRequests();
+    toast("Request deleted");
+  } catch (error) {
+    state.deletingRequestKey = null;
+    renderLessonRequests();
+    toast(
+      error instanceof AuthRequiredError
+        ? "Sign in again to delete this request."
+        : "Couldn't delete that request. Try again."
+    );
+  }
 }
 
 function openLessonForm() {
@@ -1903,6 +1989,7 @@ function wireControls() {
   });
   syncLibraryViewToggle();
 
+  $("requests-list").addEventListener("click", handleRequestAction);
   $("new-lesson-button").addEventListener("click", openLessonForm);
   $("lesson-cancel").addEventListener("click", closeLessonForm);
   $("lesson-backdrop").addEventListener("click", closeLessonForm);

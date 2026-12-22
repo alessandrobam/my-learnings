@@ -419,6 +419,8 @@ export async function listLessonRequests() {
         if (!response.ok) return fallback;
         const data = await response.json();
         return {
+          id: file.id || null,
+          fileName: file.name,
           topic: data.topic || fallback.topic,
           mode: data.mode || null,
           engagementName: data.engagementName || "",
@@ -444,6 +446,8 @@ function requestFromFileName(file) {
   );
   if (!match) {
     return {
+      id: file.id || null,
+      fileName: file.name,
       topic: baseName(file.name),
       status: "requested",
       requestedAt: file.createdDateTime || null,
@@ -451,8 +455,35 @@ function requestFromFileName(file) {
   }
   const [, y, mo, d, h, mi, s, slug] = match;
   return {
+    id: file.id || null,
+    fileName: file.name,
     topic: slug.replace(/-/g, " "),
     status: "requested",
     requestedAt: `${y}-${mo}-${d}T${h}:${mi}:${s}Z`,
   };
+}
+
+// Delete one pending request file. Accepts the request object from
+// listLessonRequests (id preferred, fileName as path fallback) or a bare
+// item id string. OneDrive sends the file to the recycle bin; a 404 means
+// it is already gone, which counts as success.
+export async function deleteLessonRequest(request) {
+  const id = typeof request === "string" ? request : request?.id;
+  const fileName = typeof request === "string" ? null : request?.fileName;
+  let path;
+  if (id) {
+    path = `/me/drive/items/${encodeURIComponent(id)}`;
+  } else if (fileName) {
+    path =
+      `/me/drive/root:/${encodeURIComponent(CONFIG.requestsFolderName)}` +
+      `/${encodeURIComponent(fileName)}:`;
+  } else {
+    throw new Error("This request can't be deleted from the app.");
+  }
+  try {
+    await graphFetch(path, { method: "DELETE" });
+  } catch (error) {
+    if (error.status === 404) return; // already gone = deleted
+    throw error;
+  }
 }

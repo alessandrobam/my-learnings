@@ -1787,6 +1787,70 @@ body.is-playing .play-button::before {
   overflow: hidden;
 }
 
+.request-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.request-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--hairline) inset;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.request-delete svg { fill: currentColor; }
+.request-delete:hover,
+.request-delete:active { color: var(--danger); }
+.request-delete:focus-visible,
+.request-confirm-yes:focus-visible,
+.request-confirm-cancel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.request-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.request-confirm-label {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.request-confirm-yes,
+.request-confirm-cancel {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.request-confirm-yes {
+  background: rgba(255, 122, 107, 0.16);
+  box-shadow: 0 0 0 1px rgba(255, 122, 107, 0.4) inset;
+  color: var(--danger);
+}
+.request-confirm-cancel {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--hairline) inset;
+  color: var(--text-secondary);
+}
+
 .request-chip {
   flex: 0 0 auto;
   padding: 5px 11px;
