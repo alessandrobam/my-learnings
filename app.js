@@ -741,8 +741,8 @@ async function refreshLessonRequests() {
           })
         : "";
       const modeLabel =
-        request.mode === "quick-learn"
-          ? "Quick Learn"
+        request.mode === "engagement-brief" || request.mode === "quick-learn"
+          ? "Engagement Brief"
           : request.mode === "skill-dive"
             ? "Skill Dive"
             : "";
@@ -804,8 +804,9 @@ function selectLessonOption(group, value) {
     });
 }
 
-// Mode presets: Quick Learn = meeting prep (3 shorter chapters: typical
-// paths, complexity factors, example project). Skill Dive = deeper build
+// Mode presets: Engagement Brief = handle a client request end to end
+// (4 shorter chapters: paths, trade-offs/complexity, questions/staffing,
+// proposed phases/response). Skill Dive = deeper build
 // (5 default-length chapters). Chapters/length/language stay editable after.
 function applyLessonMode(mode) {
   const note = $("lesson-mode-note");
@@ -822,11 +823,11 @@ function applyLessonMode(mode) {
         "Optional: your current level, what you want to be able to do, tools you use…";
     }
   } else {
-    selectLessonOption("chapters", "3");
+    selectLessonOption("chapters", "4");
     selectLessonOption("length", "shorter");
     if (note) {
       note.textContent =
-        "Typical paths, complexity factors, and an example project — tailored to your context below.";
+        "Paths, trade-offs, questions to ask, staffing and proposed phases — tailored to your context below.";
     }
     if (context) {
       context.placeholder =
@@ -847,7 +848,7 @@ async function submitLessonForm(event) {
   const request = {
     type: "deep-dive-lesson-request",
     version: 1,
-    mode: selectedLessonOption("mode") || "quick-learn",
+    mode: selectedLessonOption("mode") || "engagement-brief",
     topic,
     context: $("lesson-context").value.trim(),
     chapters: Number(selectedLessonOption("chapters")) || 5,
