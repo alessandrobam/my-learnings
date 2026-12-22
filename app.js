@@ -740,7 +740,14 @@ async function refreshLessonRequests() {
             year: "numeric",
           })
         : "";
+      const modeLabel =
+        request.mode === "quick-learn"
+          ? "Quick Learn"
+          : request.mode === "skill-dive"
+            ? "Skill Dive"
+            : "";
       const details = [
+        modeLabel,
         date ? `Requested ${date}` : "Requested",
         request.chapters ? `${request.chapters} chapters` : "",
         request.length === "shorter" ? "Shorter episodes" : "",
@@ -748,6 +755,12 @@ async function refreshLessonRequests() {
       ]
         .filter(Boolean)
         .join(" · ");
+      const contextText = String(request.context || "").trim();
+      const contextHint = contextText
+        ? contextText.length > 110
+          ? `${contextText.slice(0, 110)}…`
+          : contextText
+        : "";
       const chip =
         request.status === "in-progress" ? "In progress" : "Requested";
       return `
@@ -755,6 +768,7 @@ async function refreshLessonRequests() {
         <span class="request-main">
           <span class="request-topic">${escapeHtml(request.topic)}</span>
           <span class="request-meta">${escapeHtml(details)}</span>
+          ${contextHint ? `<span class="request-context">${escapeHtml(contextHint)}</span>` : ""}
         </span>
         <span class="request-chip">${escapeHtml(chip)}</span>
       </div>`;
@@ -780,6 +794,47 @@ function selectedLessonOption(group) {
   );
 }
 
+function selectLessonOption(group, value) {
+  document
+    .querySelectorAll(`[data-option-group="${group}"] button`)
+    .forEach((button) => {
+      const selected = button.dataset.value === String(value);
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+}
+
+// Mode presets: Quick Learn = meeting prep (3 shorter chapters: typical
+// paths, complexity factors, example project). Skill Dive = deeper build
+// (5 default-length chapters). Chapters/length/language stay editable after.
+function applyLessonMode(mode) {
+  const note = $("lesson-mode-note");
+  const context = $("lesson-context");
+  if (mode === "skill-dive") {
+    selectLessonOption("chapters", "5");
+    selectLessonOption("length", "default");
+    if (note) {
+      note.textContent =
+        "A deeper series for building a real skill. Context is optional — add your goals or current level if it helps.";
+    }
+    if (context) {
+      context.placeholder =
+        "Optional: your current level, what you want to be able to do, tools you use…";
+    }
+  } else {
+    selectLessonOption("chapters", "3");
+    selectLessonOption("length", "shorter");
+    if (note) {
+      note.textContent =
+        "Typical paths, complexity factors, and an example project — tailored to your context below.";
+    }
+    if (context) {
+      context.placeholder =
+        "Feed your reality so it's not generic: the client situation, current systems, constraints, and the meeting or decision this is for…";
+    }
+  }
+}
+
 async function submitLessonForm(event) {
   event.preventDefault();
   if (state.lessonSubmitting) return;
@@ -792,7 +847,9 @@ async function submitLessonForm(event) {
   const request = {
     type: "deep-dive-lesson-request",
     version: 1,
+    mode: selectedLessonOption("mode") || "quick-learn",
     topic,
+    context: $("lesson-context").value.trim(),
     chapters: Number(selectedLessonOption("chapters")) || 5,
     length: selectedLessonOption("length") || "default",
     language: selectedLessonOption("language") || "English",
@@ -809,6 +866,7 @@ async function submitLessonForm(event) {
     state.lessonSubmitting = false;
     closeLessonForm();
     $("lesson-topic").value = "";
+    $("lesson-context").value = "";
     toast("Lesson requested — it'll appear here when ready.");
     refreshLessonRequests();
   } catch (error) {
@@ -1719,6 +1777,9 @@ function wireControls() {
           other.classList.toggle("selected", selected);
           other.setAttribute("aria-pressed", String(selected));
         });
+        if (group.dataset.optionGroup === "mode") {
+          applyLessonMode(button.dataset.value);
+        }
       });
     });
   });

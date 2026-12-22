@@ -240,24 +240,46 @@
         infographics, and added to your library.
       </p>
 
+      <span class="lesson-label" id="lesson-mode-label">Learning mode</span>
+      <div class="option-row mode-row" role="group" aria-labelledby="lesson-mode-label"
+           data-option-group="mode">
+        <button type="button" data-value="quick-learn" aria-pressed="true" class="selected">
+          <span class="mode-name">Quick Learn</span>
+          <span class="mode-hint">Meeting prep · ~15 min</span>
+        </button>
+        <button type="button" data-value="skill-dive" aria-pressed="false">
+          <span class="mode-name">Skill Dive</span>
+          <span class="mode-hint">Go deeper · build a skill</span>
+        </button>
+      </div>
+      <p class="lesson-mode-note" id="lesson-mode-note">
+        Typical paths, complexity factors, and an example project — tailored
+        to your context below.
+      </p>
+
       <label class="lesson-label" for="lesson-topic">Topic</label>
       <input id="lesson-topic" class="lesson-input" type="text"
-             placeholder="e.g. Kubernetes in production"
+             placeholder="e.g. Separating a division into a new company in SAP ECC"
              autocomplete="off" enterkeyhint="done" required>
+
+      <label class="lesson-label" for="lesson-context">Your context (optional)</label>
+      <textarea id="lesson-context" class="lesson-input lesson-context" rows="4"
+                placeholder="Feed your reality so it's not generic: the client situation, current systems, constraints, and the meeting or decision this is for…"
+                autocomplete="off"></textarea>
 
       <span class="lesson-label" id="lesson-chapters-label">Chapters</span>
       <div class="option-row" role="group" aria-labelledby="lesson-chapters-label"
            data-option-group="chapters">
-        <button type="button" data-value="3" aria-pressed="false">3</button>
-        <button type="button" data-value="5" aria-pressed="true" class="selected">5</button>
+        <button type="button" data-value="3" aria-pressed="true" class="selected">3</button>
+        <button type="button" data-value="5" aria-pressed="false">5</button>
         <button type="button" data-value="7" aria-pressed="false">7</button>
       </div>
 
       <span class="lesson-label" id="lesson-length-label">Episode length</span>
       <div class="option-row" role="group" aria-labelledby="lesson-length-label"
            data-option-group="length">
-        <button type="button" data-value="default" aria-pressed="true" class="selected">Default</button>
-        <button type="button" data-value="shorter" aria-pressed="false">Shorter</button>
+        <button type="button" data-value="default" aria-pressed="false">Default</button>
+        <button type="button" data-value="shorter" aria-pressed="true" class="selected">Shorter</button>
       </div>
 
       <span class="lesson-label" id="lesson-language-label">Language</span>

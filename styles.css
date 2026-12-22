@@ -1732,6 +1732,15 @@ body.is-playing .play-button::before {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
+.request-context {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 .request-chip {
   flex: 0 0 auto;
@@ -1848,6 +1857,37 @@ body.is-playing .play-button::before {
   border-color: rgba(242, 183, 102, 0.55);
   background: rgba(255, 244, 228, 0.08);
 }
+textarea.lesson-context {
+  min-height: 104px;
+  padding: 13px 16px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.lesson-mode-note {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 10px 2px 0;
+}
+.option-row.mode-row button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-height: 58px;
+  padding: 10px 16px;
+  border-radius: 18px;
+  text-align: left;
+}
+.mode-name { font-size: 15.5px; font-weight: 700; }
+.mode-hint {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-tertiary);
+}
+.option-row.mode-row button.selected .mode-hint { color: var(--accent); opacity: 0.8; }
 
 .option-row {
   display: flex;
