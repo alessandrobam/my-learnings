@@ -1458,6 +1458,7 @@ body.is-playing .play-button::before {
 #infographic-view {
   position: fixed;
   inset: 0;
+  overflow: hidden;
   z-index: 80;
   background: rgba(8, 8, 10, 0.97);
   display: flex;
@@ -1507,10 +1508,12 @@ body.is-playing .play-button::before {
 #infographic-scroll {
   flex: 1;
   overflow: auto;
+  /* Vertical scroll stays native; horizontal swipes reach the gallery. */
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   padding-top: calc(var(--safe-top) + 64px);
-  padding-bottom: calc(var(--safe-bottom) + 60px);
+  padding-bottom: calc(var(--safe-bottom) + 104px);
   /* Placeholder shimmer shows through until the image paints */
   background:
     linear-gradient(100deg, transparent 30%, rgba(255, 244, 228, 0.04) 50%, transparent 70%) 0 0 / 300% 100%,
@@ -1529,11 +1532,78 @@ body.is-playing .play-button::before {
   transition: width 0.3s var(--ease-out);
 }
 #infographic-img.zoomed { width: 200%; max-width: none; border-radius: 0; margin: 0; }
+#infographic-img { will-change: transform; }
+#infographic-img.slide-from-right { animation: page-from-right 0.32s var(--ease-out); }
+#infographic-img.slide-from-left { animation: page-from-left 0.32s var(--ease-out); }
+@keyframes page-from-right {
+  from { opacity: 0.4; transform: translateX(56px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes page-from-left {
+  from { opacity: 0.4; transform: translateX(-56px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.infographic-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+  background: rgba(24, 23, 27, 0.72);
+  box-shadow: 0 0 0 1px rgba(255, 244, 228, 0.14) inset;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: opacity 0.2s ease, transform 0.25s var(--ease-spring);
+}
+.infographic-nav svg { width: 24px; height: 24px; fill: currentColor; }
+.infographic-nav.prev { left: 10px; }
+.infographic-nav.next { right: 10px; }
+.infographic-nav:active { transform: translateY(-50%) scale(0.92); }
+.infographic-nav:disabled { opacity: 0.28; pointer-events: none; }
+.infographic-footer {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 14px);
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(24, 23, 27, 0.8);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 0 0 1px rgba(255, 244, 228, 0.1) inset;
+}
+.infographic-counter {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.infographic-dots { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.infographic-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(255, 244, 228, 0.28);
+  transition: width 0.25s var(--ease-out), background 0.2s ease;
+}
+.infographic-dot.active { width: 22px; background: var(--accent); }
 
 .infographic-hint {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--safe-bottom) + 16px);
+  bottom: calc(var(--safe-bottom) + 62px);
   transform: translateX(-50%);
   white-space: nowrap;
   color: var(--text-secondary);

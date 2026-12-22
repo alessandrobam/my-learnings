@@ -218,17 +218,27 @@
   </section>
 
   <!-- ── Infographic viewer ─────────────────────────────────────────── -->
-  <section id="infographic-view" hidden aria-label="Infographic">
+  <section id="infographic-view" hidden aria-label="Artifacts">
     <header class="infographic-header">
       <span id="infographic-title" class="infographic-title"></span>
-      <button id="infographic-close" class="icon-button" type="button" aria-label="Close infographic">
+      <button id="infographic-close" class="icon-button" type="button" aria-label="Close artifacts">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
       </button>
     </header>
     <div id="infographic-scroll">
       <img id="infographic-img" alt="">
     </div>
-    <p class="infographic-hint">Double-tap to zoom · audio keeps playing</p>
+    <button id="infographic-prev" class="infographic-nav prev" type="button" aria-label="Previous infographic">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg>
+    </button>
+    <button id="infographic-next" class="infographic-nav next" type="button" aria-label="Next infographic">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg>
+    </button>
+    <div class="infographic-footer">
+      <span id="infographic-counter" class="infographic-counter"></span>
+      <div id="infographic-dots" class="infographic-dots"></div>
+    </div>
+    <p class="infographic-hint">Swipe to browse · double-tap to zoom</p>
   </section>
 
   <!-- ── New lesson request ─────────────────────────────────────────── -->

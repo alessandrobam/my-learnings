@@ -66,6 +66,10 @@ const state = {
   infographicPinned: false,
   // Course-level summary infographic for the open series, if any.
   summaryImage: null,
+  // Artifacts gallery: ordered infographic pages (summary first, then
+  // chapter infographics in episode order) + current page index.
+  galleryPages: [],
+  galleryIndex: 0,
   // Library layout: "list" (default) or "cards"; persisted per device.
   libraryView: localStorage.getItem(LIBRARY_VIEW_KEY) === "cards" ? "cards" : "list",
   archivedOpen: false,
@@ -1644,13 +1648,13 @@ function renderSeriesHero() {
         ${isArchived(series.id) ? "Unarchive" : "Archive"}
       </button>
     </div>
-    ${state.summaryImage ? `
-    <button class="summary-infographic-card" id="hero-summary" type="button"
-            aria-label="View summary infographic">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+    ${artifactPages(state.episodes, state.summaryImage).length ? `
+    <button class="summary-infographic-card" id="hero-artifacts" type="button"
+            aria-label="View artifacts">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/></svg>
       <span class="summary-infographic-text">
-        <strong>Summary infographic</strong>
-        <small>Whole course on one page — tap to view</small>
+        <strong>Artifacts</strong>
+        <small>${escapeHtml(artifactsSubtitle(state.episodes, state.summaryImage))}</small>
       </span>
       <svg class="summary-infographic-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg>
     </button>` : ""}`;
@@ -1664,7 +1668,7 @@ function renderSeriesHero() {
     setArchived(series, !isArchived(series.id));
     renderSeriesHero();
   });
-  $("hero-summary")?.addEventListener("click", openSummaryInfographic);
+  $("hero-artifacts")?.addEventListener("click", () => openArtifacts());
 }
 
 function episodeMetaHtml(episode) {
@@ -2059,8 +2063,36 @@ function summaryInfographicTarget(image) {
   };
 }
 
+// Artifacts gallery pages: summary first (when present), then chapter
+// infographics in episode order. Episodes without an image are skipped.
+function artifactPages(episodes, summaryImage) {
+  const pages = [];
+  const summary = summaryInfographicTarget(
+    summaryImage || episodes?.summaryImage || null
+  );
+  if (summary) pages.push(summary);
+  for (const episode of episodes || []) {
+    const page = episodeInfographicTarget(episode);
+    if (page) pages.push(page);
+  }
+  return pages;
+}
+
+function artifactsSubtitle(episodes, summaryImage) {
+  const pages = artifactPages(episodes, summaryImage);
+  const chapters = pages.filter((page) => page.kind === "episode").length;
+  const hasSummary = pages.some((page) => page.kind === "summary");
+  const chapterLabel =
+    `${chapters} chapter infographic${chapters === 1 ? "" : "s"}`;
+  if (hasSummary && chapters) {
+    return `Summary + ${chapterLabel} · swipe to browse`;
+  }
+  if (hasSummary) return "Summary infographic · tap to view";
+  return `${chapterLabel} · swipe to browse`;
+}
+
 // Player infographic: the chapter's own image when it has one, else the
-// course summary (Engagement Brief episodes have no chapter infographics).
+// course summary. Used for the player button label/visibility.
 function currentInfographicTarget() {
   return (
     episodeInfographicTarget(currentEpisode()) ||
@@ -2072,7 +2104,13 @@ function currentInfographicTarget() {
 
 function updateInfographicUi() {
   const target = currentInfographicTarget();
-  const hasImage = Boolean(target);
+  const queuePages = state.queue
+    ? artifactPages(
+        state.queue.episodes,
+        state.queue.episodes?.summaryImage || state.queue.series?.summaryImage
+      )
+    : [];
+  const hasImage = queuePages.length > 0;
   $("btn-infographic").hidden = !hasImage;
   $("artwork-hint").hidden = !hasImage;
   $("player-artwork").classList.toggle("has-infographic", hasImage);
@@ -2080,71 +2118,144 @@ function updateInfographicUi() {
     target?.kind === "summary" ? "Summary infographic" : "Infographic";
   $("btn-infographic-label").textContent = label;
   $("player-artwork").setAttribute("aria-label", `View ${label.toLowerCase()}`);
+  // Gallery page is pinned while open: episode auto-advance underneath
+  // never swaps the page being read.
+}
 
-  if (!state.infographicOpen || state.infographicPinned) return;
-  // Episode changed under the open viewer (auto-advance / prev / next):
-  // swap to the new target's infographic, or close if it has none.
-  if (!target) {
-    closeInfographic();
-  } else if (target.key !== state.infographicTarget?.key) {
-    showInfographic(target);
+async function ensurePageUrl(page) {
+  if (page.image.imageUrl) return page.image.imageUrl;
+  try {
+    page.image.imageUrl = await getFreshDownloadUrl(page.image.imageId);
+  } catch (error) {
+    if (error instanceof AuthRequiredError) throw error;
+  }
+  return page.image.imageUrl || null;
+}
+
+function preloadGalleryNeighbors() {
+  for (const offset of [-1, 1]) {
+    const page = state.galleryPages[state.galleryIndex + offset];
+    if (!page) continue;
+    ensurePageUrl(page)
+      .then((url) => {
+        if (url) new Image().src = url;
+      })
+      .catch(() => {});
   }
 }
 
-function showInfographic(target) {
-  state.infographicTarget = target;
+function renderGalleryChrome() {
+  const total = state.galleryPages.length;
+  $("infographic-counter").textContent =
+    total ? `${state.galleryIndex + 1} / ${total}` : "";
+  $("infographic-prev").disabled = state.galleryIndex <= 0;
+  $("infographic-next").disabled = state.galleryIndex >= total - 1;
+  $("infographic-prev").hidden = total < 2;
+  $("infographic-next").hidden = total < 2;
+  $("infographic-dots").innerHTML = state.galleryPages
+    .map(
+      (page, index) =>
+        `<button type="button" class="infographic-dot${index === state.galleryIndex ? " active" : ""}" data-index="${index}" aria-label="Go to ${escapeHtml(page.title)}"></button>`
+    )
+    .join("");
+}
+
+async function showGalleryPage(index, direction = 0) {
+  const pages = state.galleryPages;
+  if (!pages.length) return;
+  const clamped = Math.min(Math.max(index, 0), pages.length - 1);
+  state.galleryIndex = clamped;
+  const page = pages[clamped];
+  state.infographicTarget = page;
   state.infographicRetried = false;
   setInfographicZoom(false);
   const scroll = $("infographic-scroll");
   scroll.scrollTop = 0;
   scroll.scrollLeft = 0;
-  $("infographic-title").textContent = target.title;
+  $("infographic-title").textContent = page.title;
+  renderGalleryChrome();
   const img = $("infographic-img");
   img.alt =
-    target.kind === "summary"
+    page.kind === "summary"
       ? "Summary infographic"
-      : `${target.title} infographic`;
-  img.src = target.image.imageUrl || "";
-}
-
-async function openInfographic(
-  target = currentInfographicTarget(),
-  { pinned = false } = {}
-) {
-  if (!target) return;
-  if (!target.image.imageUrl) {
+      : `${page.title} infographic`;
+  img.style.transform = "";
+  img.classList.remove("slide-from-right", "slide-from-left");
+  // Restart the slide animation for the incoming page.
+  void img.offsetWidth;
+  if (direction > 0) img.classList.add("slide-from-right");
+  if (direction < 0) img.classList.add("slide-from-left");
+  if (!page.image.imageUrl) {
     try {
-      target.image.imageUrl = await getFreshDownloadUrl(target.image.imageId);
+      await ensurePageUrl(page);
     } catch (error) {
-      if (error instanceof AuthRequiredError) return showSignIn();
+      if (error instanceof AuthRequiredError) {
+        closeInfographic();
+        return showSignIn();
+      }
     }
-    if (!target.image.imageUrl) {
-      toast(
-        target.kind === "summary"
-          ? "Couldn't load the summary infographic from OneDrive."
-          : "Couldn't load this chapter's infographic from OneDrive."
-      );
-      return;
-    }
-    updateInfographicUi();
+    if (state.infographicTarget?.key !== page.key) return; // swiped away
   }
-  state.infographicOpen = true;
-  state.infographicPinned = pinned;
-  $("infographic-view").hidden = false;
-  showInfographic(target);
+  if (page.image.imageUrl) {
+    img.src = page.image.imageUrl;
+  } else {
+    toast(
+      page.kind === "summary"
+        ? "Couldn't load the summary infographic from OneDrive."
+        : "Couldn't load this chapter's infographic from OneDrive."
+    );
+  }
+  preloadGalleryNeighbors();
 }
 
-function openSummaryInfographic() {
-  return openInfographic(summaryInfographicTarget(state.summaryImage), {
-    pinned: true,
-  });
+function galleryGoTo(index) {
+  const direction = Math.sign(index - state.galleryIndex);
+  if (direction === 0) return;
+  showGalleryPage(index, direction);
+}
+
+async function openGallery(pages, startIndex = 0) {
+  if (!pages.length) return;
+  state.galleryPages = pages;
+  state.infographicOpen = true;
+  state.infographicPinned = true;
+  $("infographic-view").hidden = false;
+  await showGalleryPage(startIndex, 0);
+}
+
+// Hero Artifacts card: open at the first page (summary when present).
+function openArtifacts() {
+  return openGallery(artifactPages(state.episodes, state.summaryImage), 0);
+}
+
+// Player button/artwork: open the same gallery at the current chapter's
+// page, or the summary when the chapter has no infographic.
+async function openInfographic() {
+  const episodes = state.queue?.episodes || state.episodes;
+  const summary =
+    state.queue?.episodes?.summaryImage ||
+    state.queue?.series?.summaryImage ||
+    state.summaryImage;
+  const pages = artifactPages(episodes, summary);
+  if (!pages.length) return;
+  const episode = currentEpisode();
+  let start = episode
+    ? pages.findIndex((page) => page.key === `episode:${episode.id}`)
+    : -1;
+  if (start === -1) {
+    start = pages.findIndex((page) => page.kind === "summary");
+  }
+  await openGallery(pages, start === -1 ? 0 : start);
 }
 
 function closeInfographic() {
   state.infographicOpen = false;
   state.infographicTarget = null;
   state.infographicPinned = false;
+  state.galleryPages = [];
+  state.galleryIndex = 0;
   setInfographicZoom(false);
+  $("infographic-img").style.transform = "";
   $("infographic-view").hidden = true;
 }
 
@@ -2599,8 +2710,21 @@ function wireControls() {
       closeInfographic();
     }
   });
+  $("infographic-prev").addEventListener("click", () =>
+    galleryGoTo(state.galleryIndex - 1)
+  );
+  $("infographic-next").addEventListener("click", () =>
+    galleryGoTo(state.galleryIndex + 1)
+  );
+  $("infographic-dots").addEventListener("click", (event) => {
+    const dot = event.target.closest(".infographic-dot");
+    if (dot) galleryGoTo(Number(dot.dataset.index));
+  });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.infographicOpen) closeInfographic();
+    if (!state.infographicOpen) return;
+    if (event.key === "Escape") closeInfographic();
+    if (event.key === "ArrowLeft") galleryGoTo(state.galleryIndex - 1);
+    if (event.key === "ArrowRight") galleryGoTo(state.galleryIndex + 1);
   });
 
   const infographicImg = $("infographic-img");
@@ -2635,13 +2759,45 @@ function wireControls() {
   let lastTapAt = 0;
   let lastTouchToggleAt = 0;
   let touchStart = null;
-  infographicImg.addEventListener("touchstart", (event) => {
+  const infographicScroll = $("infographic-scroll");
+  let swipeDrag = null;
+  infographicScroll.addEventListener("touchstart", (event) => {
     const touch = event.touches[0];
     touchStart = { x: touch.clientX, y: touch.clientY, at: Date.now() };
+    swipeDrag = null;
   }, { passive: true });
-  infographicImg.addEventListener("touchend", (event) => {
+  infographicScroll.addEventListener("touchmove", (event) => {
+    // Swipe between gallery pages like a book. Disabled while zoomed
+    // (native pan/scroll takes over) and with a single page.
+    if (!touchStart || state.infographicZoomed || state.galleryPages.length < 2) return;
+    const touch = event.touches[0];
+    const dx = touch.clientX - touchStart.x;
+    const dy = touch.clientY - touchStart.y;
+    if (!swipeDrag && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      swipeDrag = true;
+    }
+    if (swipeDrag) {
+      event.preventDefault();
+      // Follow the finger, with resistance at the first/last page.
+      const atEdge =
+        (state.galleryIndex === 0 && dx > 0) ||
+        (state.galleryIndex === state.galleryPages.length - 1 && dx < 0);
+      infographicImg.style.transform = `translateX(${atEdge ? dx * 0.35 : dx}px)`;
+    }
+  }, { passive: false });
+  infographicScroll.addEventListener("touchend", (event) => {
     const touch = event.changedTouches[0];
     const now = Date.now();
+    if (swipeDrag && touchStart) {
+      const dx = touch.clientX - touchStart.x;
+      swipeDrag = null;
+      touchStart = null;
+      lastTapAt = 0;
+      infographicImg.style.transform = "";
+      if (dx <= -60) galleryGoTo(state.galleryIndex + 1);
+      else if (dx >= 60) galleryGoTo(state.galleryIndex - 1);
+      return;
+    }
     // Only count genuine taps, not scroll flicks.
     const isTap = touchStart &&
       now - touchStart.at < 250 &&
@@ -2660,6 +2816,11 @@ function wireControls() {
       lastTapAt = now;
     }
   }, { passive: false });
+  infographicScroll.addEventListener("touchcancel", () => {
+    swipeDrag = null;
+    touchStart = null;
+    infographicImg.style.transform = "";
+  }, { passive: true });
   infographicImg.addEventListener("dblclick", (event) => {
     // A touch double-tap may also synthesize dblclick; don't toggle twice.
     if (Date.now() - lastTouchToggleAt < 600) return;
