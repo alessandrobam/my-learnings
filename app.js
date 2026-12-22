@@ -755,18 +755,21 @@ async function refreshLessonRequests() {
       ]
         .filter(Boolean)
         .join(" · ");
-      const contextText = String(request.context || "").trim();
-      const contextHint = contextText
-        ? contextText.length > 110
-          ? `${contextText.slice(0, 110)}…`
-          : contextText
+      const title = request.engagementName || request.topic;
+      const snippetText = String(
+        request.description || request.context || ""
+      ).trim();
+      const contextHint = snippetText
+        ? snippetText.length > 110
+          ? `${snippetText.slice(0, 110)}…`
+          : snippetText
         : "";
       const chip =
         request.status === "in-progress" ? "In progress" : "Requested";
       return `
       <div class="request-row">
         <span class="request-main">
-          <span class="request-topic">${escapeHtml(request.topic)}</span>
+          <span class="request-topic">${escapeHtml(title)}</span>
           <span class="request-meta">${escapeHtml(details)}</span>
           ${contextHint ? `<span class="request-context">${escapeHtml(contextHint)}</span>` : ""}
         </span>
@@ -804,23 +807,98 @@ function selectLessonOption(group, value) {
     });
 }
 
+// Persistent context profiles: professional feeds Engagement Brief,
+// personal feeds Skill Dive. Saved on-device so Ali doesn't rewrite the
+// same background for every request; included in each request JSON.
+const PROFILE_CONTEXT_KEYS = {
+  professional: "learnings.profileContext.professional",
+  personal: "learnings.profileContext.personal",
+};
+
+function profileContextTypeForMode(mode) {
+  return mode === "skill-dive" ? "personal" : "professional";
+}
+
+function savedProfileContext(type) {
+  try {
+    return localStorage.getItem(PROFILE_CONTEXT_KEYS[type]) || "";
+  } catch {
+    return "";
+  }
+}
+
+function loadSavedProfileContexts() {
+  const professional = $("lesson-saved-professional");
+  const personal = $("lesson-saved-personal");
+  if (professional) professional.value = savedProfileContext("professional");
+  if (personal) personal.value = savedProfileContext("personal");
+}
+
+function bindSavedProfileContexts() {
+  loadSavedProfileContexts();
+  for (const [type, id] of [
+    ["professional", "lesson-saved-professional"],
+    ["personal", "lesson-saved-personal"],
+  ]) {
+    $(id)?.addEventListener("input", (event) => {
+      try {
+        localStorage.setItem(PROFILE_CONTEXT_KEYS[type], event.target.value);
+      } catch {
+        // Storage full/blocked: the text still rides along in this request.
+      }
+    });
+  }
+}
+
 // Mode presets: Engagement Brief = handle a client request end to end
 // (4 shorter chapters: paths, trade-offs/complexity, questions/staffing,
 // proposed phases/response). Skill Dive = deeper build
 // (5 default-length chapters). Chapters/length/language stay editable after.
 function applyLessonMode(mode) {
   const note = $("lesson-mode-note");
+  const topicLabel = $("lesson-topic-label");
+  const topic = $("lesson-topic");
+  const description = $("lesson-description");
   const context = $("lesson-context");
-  if (mode === "skill-dive") {
+  const skillDive = mode === "skill-dive";
+  // Show only the saved profile that applies to this mode.
+  const professionalField = $("lesson-saved-professional");
+  const personalField = $("lesson-saved-personal");
+  if (professionalField) professionalField.hidden = skillDive;
+  if (personalField) personalField.hidden = !skillDive;
+  const professionalLabel = $("saved-professional-label");
+  const personalLabel = $("saved-personal-label");
+  if (professionalLabel) professionalLabel.hidden = skillDive;
+  if (personalLabel) personalLabel.hidden = !skillDive;
+  const summary = $("saved-context-summary");
+  if (summary) {
+    summary.textContent = skillDive
+      ? "Saved personal context"
+      : "Saved professional context";
+  }
+  const help = $("saved-context-help");
+  if (help) {
+    help.textContent = skillDive
+      ? "Saved on this device and included in every Skill Dive request, so you don't rewrite it each time. Edit anytime."
+      : "Saved on this device and included in every Engagement Brief request, so you don't rewrite it each time. Edit anytime.";
+  }
+  loadSavedProfileContexts();
+  if (skillDive) {
     selectLessonOption("chapters", "5");
     selectLessonOption("length", "default");
     if (note) {
       note.textContent =
-        "A deeper series for building a real skill. Context is optional — add your goals or current level if it helps.";
+        "A deeper series for building a real skill, pitched to your saved personal context.";
+    }
+    if (topicLabel) topicLabel.textContent = "Topic";
+    if (topic) topic.placeholder = "e.g. LangChain agents in production";
+    if (description) {
+      description.placeholder =
+        "What do you want to learn, and why? What should you be able to do after?";
     }
     if (context) {
       context.placeholder =
-        "Optional: your current level, what you want to be able to do, tools you use…";
+        "Anything specific to this topic: a project you're applying it to, a deadline, what you've already tried…";
     }
   } else {
     selectLessonOption("chapters", "4");
@@ -829,9 +907,18 @@ function applyLessonMode(mode) {
       note.textContent =
         "Paths, trade-offs, questions to ask, staffing and proposed phases — tailored to your context below.";
     }
+    if (topicLabel) topicLabel.textContent = "Engagement Name";
+    if (topic) {
+      topic.placeholder =
+        "e.g. Abbott — separating a division into a new company";
+    }
+    if (description) {
+      description.placeholder =
+        "What is the client asking for? What is this engagement about?";
+    }
     if (context) {
       context.placeholder =
-        "Feed your reality so it's not generic: the client situation, current systems, constraints, and the meeting or decision this is for…";
+        "This engagement's specific reality: the client situation, current systems, constraints, and the meeting or decision this is for…";
     }
   }
 }
@@ -839,18 +926,28 @@ function applyLessonMode(mode) {
 async function submitLessonForm(event) {
   event.preventDefault();
   if (state.lessonSubmitting) return;
+  const mode = selectedLessonOption("mode") || "engagement-brief";
   const topic = $("lesson-topic").value.trim();
   if (!topic) {
-    toast("Give the lesson a topic first.");
+    toast(
+      mode === "skill-dive"
+        ? "Give the lesson a topic first."
+        : "Give the engagement a name first."
+    );
     $("lesson-topic").focus();
     return;
   }
+  const persistentContextType = profileContextTypeForMode(mode);
   const request = {
     type: "deep-dive-lesson-request",
     version: 1,
-    mode: selectedLessonOption("mode") || "engagement-brief",
+    mode,
     topic,
+    engagementName: mode === "skill-dive" ? "" : topic,
+    description: $("lesson-description").value.trim(),
     context: $("lesson-context").value.trim(),
+    persistentContext: savedProfileContext(persistentContextType).trim(),
+    persistentContextType,
     chapters: Number(selectedLessonOption("chapters")) || 5,
     length: selectedLessonOption("length") || "default",
     language: selectedLessonOption("language") || "English",
@@ -866,7 +963,9 @@ async function submitLessonForm(event) {
     await submitLessonRequest(request);
     state.lessonSubmitting = false;
     closeLessonForm();
+    // Clear only this request's fields; saved persistent profiles stay.
     $("lesson-topic").value = "";
+    $("lesson-description").value = "";
     $("lesson-context").value = "";
     toast("Lesson requested — it'll appear here when ready.");
     refreshLessonRequests();
@@ -1770,6 +1869,7 @@ function wireControls() {
   $("lesson-cancel").addEventListener("click", closeLessonForm);
   $("lesson-backdrop").addEventListener("click", closeLessonForm);
   $("lesson-form").addEventListener("submit", submitLessonForm);
+  bindSavedProfileContexts();
   document.querySelectorAll("[data-option-group]").forEach((group) => {
     group.querySelectorAll("button").forEach((button) => {
       button.addEventListener("click", () => {

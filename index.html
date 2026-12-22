@@ -257,15 +257,38 @@
         tailored to your context below.
       </p>
 
-      <label class="lesson-label" for="lesson-topic">Topic</label>
+      <label class="lesson-label" id="lesson-topic-label" for="lesson-topic">Engagement Name</label>
       <input id="lesson-topic" class="lesson-input" type="text"
-             placeholder="e.g. Separating a division into a new company in SAP ECC"
+             placeholder="e.g. Abbott — separating a division into a new company"
              autocomplete="off" enterkeyhint="done" required>
 
-      <label class="lesson-label" for="lesson-context">Your context (optional)</label>
-      <textarea id="lesson-context" class="lesson-input lesson-context" rows="4"
-                placeholder="Feed your reality so it's not generic: the client situation, current systems, constraints, and the meeting or decision this is for…"
+      <label class="lesson-label" for="lesson-description">Description</label>
+      <textarea id="lesson-description" class="lesson-input lesson-context" rows="3"
+                placeholder="What is the client asking for? What is this engagement about?"
                 autocomplete="off"></textarea>
+
+      <label class="lesson-label" for="lesson-context">Context</label>
+      <textarea id="lesson-context" class="lesson-input lesson-context" rows="4"
+                placeholder="This engagement's specific reality: the client situation, current systems, constraints, and the meeting or decision this is for…"
+                autocomplete="off"></textarea>
+
+      <details class="saved-context" id="saved-context">
+        <summary id="saved-context-summary">Saved professional context</summary>
+        <p class="saved-context-help" id="saved-context-help">
+          Saved on this device and included in every Engagement Brief request,
+          so you don't rewrite it each time. Edit anytime.
+        </p>
+        <label class="lesson-label saved-context-label" id="saved-professional-label"
+               for="lesson-saved-professional">Saved professional context</label>
+        <textarea id="lesson-saved-professional" class="lesson-input lesson-context" rows="4"
+                  placeholder="Your role, company, client industry, systems landscape, team you can engage…"
+                  autocomplete="off"></textarea>
+        <label class="lesson-label saved-context-label" id="saved-personal-label"
+               for="lesson-saved-personal" hidden>Saved personal context</label>
+        <textarea id="lesson-saved-personal" class="lesson-input lesson-context" rows="4"
+                  placeholder="Your current level, goals, tools you use, time you have to learn…"
+                  autocomplete="off" hidden></textarea>
+      </details>
 
       <span class="lesson-label" id="lesson-chapters-label">Chapters</span>
       <div class="option-row" role="group" aria-labelledby="lesson-chapters-label"

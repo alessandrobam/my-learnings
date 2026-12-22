@@ -1864,6 +1864,39 @@ textarea.lesson-context {
   resize: vertical;
 }
 
+.saved-context {
+  margin-top: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 244, 228, 0.03);
+  padding: 0 14px;
+}
+.saved-context summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 13px 2px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 650;
+}
+.saved-context summary::-webkit-details-marker { display: none; }
+.saved-context summary::after {
+  content: "＋";
+  float: right;
+  color: var(--text-tertiary);
+}
+.saved-context[open] summary::after { content: "－"; }
+.saved-context-help {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  margin: 0 2px 4px;
+}
+.saved-context .saved-context-label { margin-top: 10px; }
+.saved-context textarea { margin-bottom: 14px; }
+.saved-context textarea[hidden],
+.saved-context-label[hidden] { display: none; }
+
 .lesson-mode-note {
   color: var(--text-secondary);
   font-size: 13px;

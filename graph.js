@@ -333,6 +333,10 @@ export async function listLessonRequests() {
         const data = await response.json();
         return {
           topic: data.topic || fallback.topic,
+          mode: data.mode || null,
+          engagementName: data.engagementName || "",
+          description: data.description || "",
+          context: data.context || "",
           chapters: data.chapters ?? null,
           length: data.length || null,
           language: data.language || null,
